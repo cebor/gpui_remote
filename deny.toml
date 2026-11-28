@@ -1,0 +1,36 @@
+# cargo-deny configuration. CI runs `cargo deny --log-level error check`
+# (suppresses the duplicate-version warnings of the gpui/wgpu tree); run plain
+# `cargo deny check` locally to see them.
+
+[advisories]
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive allowlist.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+# The gpui/wgpu tree carries duplicate versions of common crates.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# gpui and its patched dependencies are only distributed through git.
+allow-org = { github = ["zed-industries", "gfx-rs", "smol-rs"] }
