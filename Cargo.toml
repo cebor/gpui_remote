@@ -17,11 +17,13 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "11e4141d
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", features = ["test-support"] }
 anyhow = "1"
 async-channel = "2"
+futures = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false }
 raw-window-handle = "0.6"
 smallvec = "1"
 png = "0.18"
 font8x8 = "0.3"
+uuid = "1"
 serde_json = { version = "1", optional = true }
 
 [features]
