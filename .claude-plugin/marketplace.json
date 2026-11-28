@@ -1,0 +1,32 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "gpui-remote",
+  "metadata": {
+    "description": "GPUI (Rust) desktop UI design skill with headless visual verification."
+  },
+  "owner": {
+    "name": "Felix Itzenplitz",
+    "email": "felix@stkn.org"
+  },
+  "plugins": [
+    {
+      "name": "gpui-design",
+      "description": "GPUI (Rust) desktop UI design guidance and headless visual verification (offscreen start, injected input, screenshots); works alone or with the impeccable skill.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Felix Itzenplitz",
+        "email": "felix@stkn.org"
+      },
+      "source": "./plugin",
+      "homepage": "https://github.com/cebor/gpui_remote",
+      "category": "design",
+      "tags": [
+        "design",
+        "gpui",
+        "rust",
+        "desktop",
+        "ui"
+      ]
+    }
+  ]
+}

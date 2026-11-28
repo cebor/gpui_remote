@@ -3,12 +3,10 @@
 //! Run the application through [`Remote`]:
 //!
 //! ```no_run
-//! fn main() {
-//!     gpui_remote::Remote::new().run(gpui::Application::with_platform, |cx| {
-//!         // open windows as usual
-//!         let _ = cx;
-//!     });
-//! }
+//! gpui_remote::Remote::new().run(gpui::Application::with_platform, |cx| {
+//!     // open windows as usual
+//!     let _ = cx;
+//! });
 //! ```
 //!
 //! The binary then understands three command lines:
@@ -63,12 +61,16 @@ mod dispatcher;
 mod geometry;
 mod host;
 mod image;
+#[cfg(feature = "cli")]
+mod install;
 mod keys;
 mod platform;
 mod protocol;
 mod remote;
 mod target;
 mod window;
+
+pub mod cli;
 
 pub use remote::Remote;
 

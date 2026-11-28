@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Initial release: port of iced_remote to GPUI. Headless host on gpui's
+  Linux platform with the wgpu renderer, the full control protocol (input,
+  accessibility-tree inventory and targets, waits, screenshots, recording,
+  windows, clipboard, appearance), the `gpui-remote` binary (`ctl`, `sheet`,
+  `install`, `help`) and the `gpui-design` skill.

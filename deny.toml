@@ -4,10 +4,21 @@
 
 [advisories]
 yanked = "deny"
-ignore = []
+ignore = [
+    # Unmaintained (no vulnerability), pulled in by gpui: chrono through gpui
+    # and its scheduler, ttf-parser through gpui and cosmic-text, zbus_names,
+    # zvariant and zvariant_derive through accesskit_unix, ashpd and oo7.
+    # Revisit when upstream moves off them.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0192",
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]
 
 [licenses]
-# Permissive allowlist.
+# Permissive allowlist, plus MPL-2.0 (file-level copyleft: cbindgen, dwrote,
+# option-ext in gpui's tree).
 allow = [
     "MIT",
     "Apache-2.0",
@@ -20,13 +31,16 @@ allow = [
     "BSL-1.0",
     "CC0-1.0",
     "Unicode-3.0",
+    "MPL-2.0",
 ]
 confidence-threshold = 0.8
 
 [bans]
 # The gpui/wgpu tree carries duplicate versions of common crates.
 multiple-versions = "warn"
-wildcards = "deny"
+# gpui is only distributed through git, and git dependencies carry no
+# version requirement.
+wildcards = "allow"
 
 [sources]
 unknown-registry = "deny"
