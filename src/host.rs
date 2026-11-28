@@ -922,7 +922,15 @@ impl Host {
                     let size = window.logical_size();
                     gpui_point(Point::new(size.width / 2.0, size.height / 2.0))
                 });
+                // The pointer comes into the window with the file, so the
+                // window is back in pointer mode after any typing (gpui
+                // ignores hover, and so drop targets, after a key press).
                 let events = vec![
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: None,
+                        modifiers: self.held(),
+                    }),
                     PlatformInput::FileDrop(FileDropEvent::Entered {
                         position,
                         paths: ExternalPaths(smallvec![path]),

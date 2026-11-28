@@ -52,12 +52,14 @@ pub(crate) struct WindowState {
     last_frame: Instant,
 }
 
+type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
+
 #[derive(Default)]
 struct Callbacks {
     request_frame: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     input: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
     active_status: Option<Box<dyn FnMut(bool)>>,
-    resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
+    resize: Option<ResizeCallback>,
     should_close: Option<Box<dyn FnMut() -> bool>>,
     close: Option<Box<dyn FnOnce()>>,
     appearance_changed: Option<Box<dyn FnMut()>>,

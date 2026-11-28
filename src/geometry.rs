@@ -51,7 +51,7 @@ impl Rect {
         let y0 = self.y.max(other.y);
         let x1 = (self.x + self.width).min(other.x + other.width);
         let y1 = (self.y + self.height).min(other.y + other.height);
-        (x1 > x0 && y1 > y0).then(|| Rect {
+        (x1 > x0 && y1 > y0).then_some(Rect {
             x: x0,
             y: y0,
             width: x1 - x0,

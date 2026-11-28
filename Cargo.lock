@@ -2178,6 +2178,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "smallvec",
+ "unicode-segmentation",
  "uuid",
 ]
 
