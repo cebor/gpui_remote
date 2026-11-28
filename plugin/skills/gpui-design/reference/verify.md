@@ -43,7 +43,7 @@ target/agent/debug/<app> --headless --control /tmp/<app>-agent-1.sock --size 128
 
 A host started with a plain `&` dies when the shell that started it exits, and agent harnesses run each command in a fresh shell: the socket then never appears. Either start the host as a background job of the harness (a long-running/async command), detach it with `setsid <app> --headless ... </dev/null >/dev/null 2>/tmp/<app>-agent-1.log &`, or start it and run the first `ctl` batch in the same command. When `ctl` reports `No such file or directory` after 5 s, read the host's log before retrying (`[remote] no wgpu adapter available` means no GPU and no lavapipe/`mesa-vulkan-drivers`).
 
-Flags: `--size WxH` (default: the app's window size, else 1024x768), `--scale F` (OS scale, default 1), `--appearance dark|light` (default dark), `--clipboard TEXT` (initial clipboard). The renderer is always wgpu (`info` reports `backend wgpu`). Other argv entries stay the app's own.
+Flags: `--size WxH` (size of the first window; default: the size the app opens it with), `--scale F` (OS scale, default 1), `--appearance dark|light` (default dark), `--clipboard TEXT` (initial clipboard). The renderer is always wgpu (`info` reports `backend wgpu`). Other argv entries stay the app's own.
 
 No readiness polling and no `sleep`: `ctl` retries the connection for up to 5 s (`ctl --wait MS <socket> ...` to change it).
 
