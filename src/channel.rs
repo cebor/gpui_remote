@@ -244,10 +244,7 @@ mod tests {
         let mut fits = vec![b'a'; MAX_LINE as usize - 1];
         fits.push(b'\n');
         assert_eq!(request_line(fits).map(|l| l.len()), Ok(MAX_LINE as usize));
-        assert_eq!(
-            request_line(vec![0xff, b'\n']),
-            Err("request is not UTF-8")
-        );
+        assert_eq!(request_line(vec![0xff, b'\n']), Err("request is not UTF-8"));
         assert_eq!(request_line(b"info".to_vec()), Ok("info".to_owned()));
     }
 

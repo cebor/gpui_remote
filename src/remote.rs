@@ -86,7 +86,7 @@ impl Remote {
         run: impl Fn(&str, &mut gpui::App) -> Result<(), String> + 'static,
     ) -> Self {
         assert!(
-            !protocol::is_builtin(name),
+            protocol::spec(name).is_none(),
             "gpui_remote: custom command \"{name}\" collides with a built-in command"
         );
         self.commands.push(Custom {

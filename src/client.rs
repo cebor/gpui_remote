@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::channel;
-use crate::protocol::{SCREENSHOT_OPTIONS, split_options};
+use crate::protocol::{self, split_options};
 
 /// How long `ctl` waits for a host that is not listening yet.
 const CONNECT_WAIT: Duration = Duration::from_millis(5000);
@@ -180,13 +180,12 @@ fn absolute_paths(line: &str) -> std::io::Result<String> {
         ));
     }
     let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
-    let (prefix, path) = match name {
-        "record" | "drop" => ("", rest.trim_start()),
-        "screenshot" => match split_options(rest, SCREENSHOT_OPTIONS) {
-            Ok((_, path)) => (&rest[..rest.len() - path.len()], path),
-            Err(_) => return Ok(line.to_owned()),
-        },
-        _ => return Ok(line.to_owned()),
+    let Some(spec) = protocol::spec(name).filter(|s| s.path) else {
+        return Ok(line.to_owned());
+    };
+    let (prefix, path) = match split_options(rest, spec.options) {
+        Ok((_, path)) => (&rest[..rest.len() - path.len()], path),
+        Err(_) => return Ok(line.to_owned()),
     };
     if path.is_empty() || Path::new(path).is_absolute() {
         return Ok(line.to_owned());

@@ -30,7 +30,7 @@ use crate::geometry::{Point, Rect, Size};
 use crate::image::{self, Frame};
 use crate::keys::{key_down_events, key_events, key_up_events};
 use crate::platform::{HostShared, HostState, RemotePlatform};
-use crate::protocol::{self, Command, Request, Shot};
+use crate::protocol::{self, Command, Interaction, ProcessCommand, Request, Shot, WindowCommand};
 use crate::reply::Reply;
 use crate::target::{self, Node, Target};
 use crate::window::WindowShared;
@@ -401,17 +401,40 @@ impl Host {
         cx: &mut AsyncApp,
     ) -> Option<Reply> {
         let Request { window, command } = request;
-        // Commands about the process, not a window, ignore the selector.
         let answer = match command {
-            Command::Help => self.help(),
-            Command::Windows => self.list_windows(),
-            Command::Info => self.info(window),
-            Command::WaitIdle { quiet, timeout } => self.wait_idle(quiet, timeout).await,
-            Command::RecordStop => match self.recording.borrow_mut().take() {
+            Command::Process(command) => return self.process(command, window, id, cx).await,
+            Command::Window(command) => match self.resolve(window) {
+                Ok(window) => self.window_command(&window, command, cx).await,
+                Err(e) => Reply::err(e),
+            },
+            Command::Interaction(interaction) => match self.resolve(window) {
+                Ok(window) => self.interaction(&window, interaction, cx).await,
+                Err(e) => Reply::err(e),
+            },
+        };
+        Some(answer)
+    }
+
+    /// A command about the process, not a window: it ignores the selector
+    /// (`info` reads it). `None` when the answer comes later (`quit`).
+    async fn process(
+        self: &Rc<Self>,
+        command: ProcessCommand,
+        window: Option<usize>,
+        id: u64,
+        cx: &mut AsyncApp,
+    ) -> Option<Reply> {
+        use ProcessCommand as P;
+        let answer = match command {
+            P::Help => self.help(),
+            P::Windows => self.list_windows(),
+            P::Info => self.info(window),
+            P::WaitIdle { quiet, timeout } => self.wait_idle(quiet, timeout).await,
+            P::RecordStop => match self.recording.borrow_mut().take() {
                 Some(recording) => recording.finish(),
                 None => Reply::err("not recording"),
             },
-            Command::Appearance(appearance) => {
+            P::Appearance(appearance) => {
                 self.shared.state.borrow_mut().appearance = appearance;
                 for window in self.windows() {
                     window.fire_appearance_changed();
@@ -419,7 +442,7 @@ impl Host {
                 self.settle().await;
                 Reply::ok()
             }
-            Command::Clip => {
+            P::Clip => {
                 let text = self
                     .shared
                     .state
@@ -432,21 +455,17 @@ impl Host {
                     _ => Reply::ok(),
                 }
             }
-            Command::ClipSet(text) => {
+            P::ClipSet(text) => {
                 self.shared.state.borrow_mut().clipboard =
                     Some(gpui::ClipboardItem::new_string(text));
                 Reply::ok()
             }
-            Command::Quit => {
+            P::Quit => {
                 self.pending.borrow_mut().quit.push(id);
                 self.quit(cx);
                 return None;
             }
-            Command::Custom { name, args } => self.custom(&name, &args, cx).await,
-            command => match self.resolve(window) {
-                Ok(window) => self.window_command(&window, command, cx).await,
-                Err(e) => Reply::err(e),
-            },
+            P::Custom { name, args } => self.custom(&name, &args, cx).await,
         };
         Some(answer)
     }
@@ -686,15 +705,16 @@ impl Host {
         }
     }
 
-    /// A command that acts on one window.
+    /// A command that needs one window's state or renderer.
     async fn window_command(
         self: &Rc<Self>,
         window: &Rc<WindowShared>,
-        command: Command,
+        command: WindowCommand,
         cx: &mut AsyncApp,
     ) -> Reply {
+        use WindowCommand as W;
         match command {
-            Command::Size => {
+            W::Size => {
                 let size = window.logical_size();
                 Reply::ok_with(format!(
                     "{} {} {}",
@@ -703,11 +723,59 @@ impl Host {
                     window.state.borrow().scale
                 ))
             }
-            Command::Move { to, over } if over.is_zero() => {
+            W::WaitFor { target, timeout } => {
+                self.wait_target(window, target, true, timeout, cx).await
+            }
+            W::WaitGone { target, timeout } => {
+                self.wait_target(window, target, false, timeout, cx).await
+            }
+            W::Screenshot(shot) => self.screenshot(window, shot, cx).await,
+            W::Record(path) => self.record(window, path, cx),
+            // A video has one frame size.
+            W::Resize(_) | W::Scale(_) if self.recording_of(window) => {
+                Reply::err("stop the recording first")
+            }
+            W::Resize(size) => {
+                let (min_size, scale) = {
+                    let state = window.state.borrow();
+                    (state.min_size, state.scale)
+                };
+                let size = crate::window::clamp(gpui_size(size), min_size);
+                let size = Size::new(f32::from(size.width), f32::from(size.height));
+                if let Some(e) = too_large(size, scale) {
+                    return Reply::err(e);
+                }
+                window.state.borrow_mut().size = gpui_size(size);
+                window.fire_resize();
+                self.settle().await;
+                Reply::ok_with(format!("{} {}", size.width, size.height))
+            }
+            W::Scale(scale) => {
+                if let Some(e) = too_large(window.logical_size(), scale) {
+                    return Reply::err(e);
+                }
+                window.state.borrow_mut().scale = scale;
+                window.fire_resize();
+                self.settle().await;
+                Reply::ok()
+            }
+        }
+    }
+
+    /// An action on or a lookup in one window's widgets.
+    async fn interaction(
+        &self,
+        window: &Rc<WindowShared>,
+        interaction: Interaction,
+        cx: &mut AsyncApp,
+    ) -> Reply {
+        use Interaction as I;
+        match interaction {
+            I::Move { to, over } if over.is_zero() => {
                 let event = self.moved(window, to);
                 self.input(window, vec![event]).await
             }
-            Command::Move { to, over } => {
+            I::Move { to, over } => {
                 let from = window.state.borrow().mouse.map_or(to, our_point);
                 let steps = u32::try_from(over.as_millis() / 16)
                     .unwrap_or(u32::MAX)
@@ -723,18 +791,16 @@ impl Host {
                 self.settle().await;
                 Reply::ok()
             }
-            Command::Down(button) => {
+            I::Down(button) => {
                 let event = self.pressed(self.mouse(window), button, self.held(), 1);
                 self.input(window, vec![event]).await
             }
-            Command::Up(button) => {
+            I::Up(button) => {
                 let event = self.released(self.mouse(window), button, self.held(), 1);
                 self.input(window, vec![event]).await
             }
-            Command::Click(at, button, modifiers) => {
-                self.click(window, at, button, modifiers).await
-            }
-            Command::DoubleClick(at) => {
+            I::Click(at, button, modifiers) => self.click(window, at, button, modifiers).await,
+            I::DoubleClick(at) => {
                 let held = self.held();
                 let p = gpui_point(at);
                 let events = vec![
@@ -746,7 +812,7 @@ impl Host {
                 ];
                 self.input(window, events).await
             }
-            Command::Drag {
+            I::Drag {
                 from,
                 to,
                 steps,
@@ -768,7 +834,7 @@ impl Host {
                 let release = self.released(gpui_point(to), MouseButton::Left, held, 1);
                 self.input(window, vec![release]).await
             }
-            Command::Scroll { at, dx, dy } => {
+            I::Scroll { at, dx, dy } => {
                 let events = vec![
                     self.moved(window, at),
                     PlatformInput::Scroll(ScrollEvent {
@@ -781,21 +847,21 @@ impl Host {
                 ];
                 self.input(window, events).await
             }
-            Command::Key(keystroke) => {
+            I::Key(keystroke) => {
                 let events = key_events(&keystroke, self.held());
                 self.input(window, events).await
             }
-            Command::KeyDown(keystroke) => {
+            I::KeyDown(keystroke) => {
                 let held = self.held() | keystroke.modifiers;
                 self.shared.state.borrow_mut().held = held;
                 self.input(window, key_down_events(&keystroke, held)).await
             }
-            Command::KeyUp(keystroke) => {
+            I::KeyUp(keystroke) => {
                 let held = without(self.held(), keystroke.modifiers);
                 self.shared.state.borrow_mut().held = held;
                 self.input(window, key_up_events(&keystroke, held)).await
             }
-            Command::Type(keystrokes) => {
+            I::Type(keystrokes) => {
                 let held = self.held();
                 let events = keystrokes
                     .iter()
@@ -803,7 +869,7 @@ impl Host {
                     .collect();
                 self.input(window, events).await
             }
-            Command::Tap { target, nth } => {
+            I::Tap { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
@@ -823,7 +889,7 @@ impl Host {
                     Err(e) => Reply::err(e),
                 }
             }
-            Command::Hover { target, nth } => {
+            I::Hover { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
@@ -837,7 +903,7 @@ impl Host {
                     Err(e) => Reply::err(e),
                 }
             }
-            Command::Find { target, nth } => {
+            I::Find { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
@@ -846,7 +912,7 @@ impl Host {
                     Err(e) => Reply::err(e),
                 }
             }
-            Command::FindAll(target) => {
+            I::FindAll(target) => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
@@ -868,22 +934,21 @@ impl Host {
                     Reply::list(lines)
                 }
             }
-            Command::Focused => {
+            I::Focused => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
                 match nodes.iter().find(|n| n.focused) {
                     Some(node) => match node.visible {
                         Some(visible) => Reply::ok_with(target::rect_words(visible)),
-                        None => Reply::err(format!(
-                            "not visible: {}",
-                            target::rect_words(node.bounds)
-                        )),
+                        None => {
+                            Reply::err(format!("not visible: {}", target::rect_words(node.bounds)))
+                        }
                     },
                     None => Reply::err("none"),
                 }
             }
-            Command::Tree { all } => {
+            I::Tree { all } => {
                 let Some(nodes) = window.inventory(cx) else {
                     return Reply::err("window closed");
                 };
@@ -894,43 +959,7 @@ impl Host {
                     .collect();
                 Reply::list(lines)
             }
-            Command::WaitFor { target, timeout } => {
-                self.wait_target(window, target, true, timeout, cx).await
-            }
-            Command::WaitGone { target, timeout } => {
-                self.wait_target(window, target, false, timeout, cx).await
-            }
-            Command::Screenshot(shot) => self.screenshot(window, shot, cx).await,
-            Command::Record(path) => self.record(window, path, cx),
-            // A video has one frame size.
-            Command::Resize(_) | Command::Scale(_) if self.recording_of(window) => {
-                Reply::err("stop the recording first")
-            }
-            Command::Resize(size) => {
-                let (min_size, scale) = {
-                    let state = window.state.borrow();
-                    (state.min_size, state.scale)
-                };
-                let size = crate::window::clamp(gpui_size(size), min_size);
-                let size = Size::new(f32::from(size.width), f32::from(size.height));
-                if let Some(e) = too_large(size, scale) {
-                    return Reply::err(e);
-                }
-                window.state.borrow_mut().size = gpui_size(size);
-                window.fire_resize();
-                self.settle().await;
-                Reply::ok_with(format!("{} {}", size.width, size.height))
-            }
-            Command::Scale(scale) => {
-                if let Some(e) = too_large(window.logical_size(), scale) {
-                    return Reply::err(e);
-                }
-                window.state.borrow_mut().scale = scale;
-                window.fire_resize();
-                self.settle().await;
-                Reply::ok()
-            }
-            Command::Drop(path) => {
+            I::Drop(path) => {
                 let position = window.state.borrow().mouse.unwrap_or_else(|| {
                     let size = window.logical_size();
                     gpui_point(Point::new(size.width / 2.0, size.height / 2.0))
@@ -952,16 +981,6 @@ impl Host {
                 ];
                 self.input(window, events).await
             }
-            Command::Help
-            | Command::Info
-            | Command::Windows
-            | Command::WaitIdle { .. }
-            | Command::RecordStop
-            | Command::Appearance(_)
-            | Command::Clip
-            | Command::ClipSet(_)
-            | Command::Quit
-            | Command::Custom { .. } => unreachable!("answered by handle"),
         }
     }
 

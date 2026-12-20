@@ -12,131 +12,189 @@ use crate::geometry::{Point, Rect, Size};
 use crate::keys;
 use crate::target::Target;
 
-/// Every built-in command: name, synopsis, summary.
-pub(crate) const USAGE: &[(&str, &str, &str)] = &[
-    ("help", "help", "commands, target grammar, key names"),
-    (
+/// One built-in command as `help`, the parser and `ctl` know it.
+pub(crate) struct Spec {
+    pub(crate) name: &'static str,
+    pub(crate) synopsis: &'static str,
+    pub(crate) summary: &'static str,
+    /// The `--` options taken from the front of the arguments.
+    pub(crate) options: OptionSpec,
+    /// The argument after the options is a file path; `ctl` makes it absolute.
+    pub(crate) path: bool,
+}
+
+/// A command without `--` options or a path.
+const fn plain(name: &'static str, synopsis: &'static str, summary: &'static str) -> Spec {
+    Spec {
+        name,
+        synopsis,
+        summary,
+        options: &[],
+        path: false,
+    }
+}
+
+/// Every built-in command, in `help` order.
+pub(crate) const COMMANDS: &[Spec] = &[
+    plain("help", "help", "commands, target grammar, key names"),
+    plain(
         "info",
         "info",
         "pid, app name, window size, scale, appearance, backend, window count",
     ),
-    (
+    plain(
         "windows",
         "windows",
         "open windows: ok N, then one line each",
     ),
-    ("size", "size", "UI size and total scale: ok W H SCALE"),
-    (
+    plain("size", "size", "UI size and total scale: ok W H SCALE"),
+    plain(
         "move",
         "move X Y [MS]",
         "move the pointer, spread over MS milliseconds",
     ),
-    ("down", "down [BUTTON]", "press left|right|middle"),
-    ("up", "up [BUTTON]", "release left|right|middle"),
-    (
+    plain("down", "down [BUTTON]", "press left|right|middle"),
+    plain("up", "up [BUTTON]", "release left|right|middle"),
+    plain(
         "click",
         "click X Y [BUTTON] [MODS]",
         "click at a point; MODS like ctrl+shift",
     ),
-    ("dblclick", "dblclick X Y", "double-click at a point"),
-    (
+    plain("dblclick", "dblclick X Y", "double-click at a point"),
+    plain(
         "drag",
         "drag X1 Y1 X2 Y2 [STEPS] [MS]",
         "drag with the left button",
     ),
-    (
+    plain(
         "scroll",
         "scroll X Y DY [DX]",
         "wheel lines; DY>0 scrolls up, DY<0 scrolls down",
     ),
-    (
+    plain(
         "key",
         "key SPEC",
         "press and release a key: a, ctrl+s, shift+tab",
     ),
-    ("keydown", "keydown SPEC", "press a key and hold it"),
-    ("keyup", "keyup SPEC", "release a held key"),
-    (
+    plain("keydown", "keydown SPEC", "press a key and hold it"),
+    plain("keyup", "keyup SPEC", "release a held key"),
+    plain(
         "type",
         "type [-e] TEXT",
         "type text, spaces kept; -e: \\n Enter, \\t Tab, \\\\ backslash",
     ),
-    (
-        "tap",
-        "tap [--nth N] TARGET",
-        "left-click the centre of a widget: ok X Y",
-    ),
-    (
-        "hover",
-        "hover [--nth N] TARGET",
-        "move the pointer to the centre of a widget: ok X Y",
-    ),
-    (
-        "find",
-        "find [--nth N] TARGET",
-        "visible bounds of a widget: ok X Y W H",
-    ),
-    (
+    Spec {
+        options: NTH_OPTIONS,
+        ..plain(
+            "tap",
+            "tap [--nth N] TARGET",
+            "left-click the centre of a widget: ok X Y",
+        )
+    },
+    Spec {
+        options: NTH_OPTIONS,
+        ..plain(
+            "hover",
+            "hover [--nth N] TARGET",
+            "move the pointer to the centre of a widget: ok X Y",
+        )
+    },
+    Spec {
+        options: NTH_OPTIONS,
+        ..plain(
+            "find",
+            "find [--nth N] TARGET",
+            "visible bounds of a widget: ok X Y W H",
+        )
+    },
+    plain(
         "find-all",
         "find-all TARGET",
         "every match: ok N, then X Y W H per line",
     ),
-    (
+    plain(
         "focused",
         "focused",
         "bounds of the focused widget: ok X Y W H or err none",
     ),
-    (
-        "tree",
-        "tree [--all]",
-        "widget inventory: ok N, then one node per line",
-    ),
-    (
-        "wait-for",
-        "wait-for [--timeout MS] TARGET",
-        "wait until a target is visible: ok X Y W H",
-    ),
-    (
-        "wait-gone",
-        "wait-gone [--timeout MS] TARGET",
-        "wait until no match is visible",
-    ),
-    (
-        "wait-idle",
-        "wait-idle [--timeout MS] [MS]",
-        "wait for MS quiet (default 200): ok idle, ok animating, or err timeout after --timeout (default 10000)",
-    ),
-    (
-        "screenshot",
-        "screenshot [--annotate] [--no-pointer] [--crop X Y W H] [--zoom N] PATH",
-        "write a PNG: ok PATH WxH scale S (--no-pointer: no hover state)",
-    ),
-    ("record", "record PATH", "record an H.264 video with ffmpeg"),
-    ("record-stop", "record-stop", "finish the recording"),
-    (
+    Spec {
+        options: TREE_OPTIONS,
+        ..plain(
+            "tree",
+            "tree [--all]",
+            "widget inventory: ok N, then one node per line",
+        )
+    },
+    Spec {
+        options: TIMEOUT_OPTIONS,
+        ..plain(
+            "wait-for",
+            "wait-for [--timeout MS] TARGET",
+            "wait until a target is visible: ok X Y W H",
+        )
+    },
+    Spec {
+        options: TIMEOUT_OPTIONS,
+        ..plain(
+            "wait-gone",
+            "wait-gone [--timeout MS] TARGET",
+            "wait until no match is visible",
+        )
+    },
+    Spec {
+        options: TIMEOUT_OPTIONS,
+        ..plain(
+            "wait-idle",
+            "wait-idle [--timeout MS] [MS]",
+            "wait for MS quiet (default 200): ok idle, ok animating, or err timeout after --timeout (default 10000)",
+        )
+    },
+    Spec {
+        options: SCREENSHOT_OPTIONS,
+        path: true,
+        ..plain(
+            "screenshot",
+            "screenshot [--annotate] [--no-pointer] [--crop X Y W H] [--zoom N] PATH",
+            "write a PNG: ok PATH WxH scale S (--no-pointer: no hover state)",
+        )
+    },
+    Spec {
+        path: true,
+        ..plain("record", "record PATH", "record an H.264 video with ffmpeg")
+    },
+    plain("record-stop", "record-stop", "finish the recording"),
+    plain(
         "resize",
         "resize W H",
         "resize the window in OS-logical px: ok W H",
     ),
-    ("scale", "scale F", "set the OS scale factor"),
-    (
+    plain("scale", "scale F", "set the OS scale factor"),
+    plain(
         "appearance",
         "appearance dark|light",
         "switch the system appearance",
     ),
-    ("clip", "clip", "read the clipboard"),
-    (
+    plain("clip", "clip", "read the clipboard"),
+    plain(
         "clip-set",
         "clip-set [-e] TEXT",
         "write the clipboard; -e as in type",
     ),
-    (
-        "drop",
-        "drop PATH",
-        "drag a file onto the window and drop it",
-    ),
-    ("quit", "quit", "close the window and exit: ok or ok forced"),
+    Spec {
+        path: true,
+        ..plain(
+            "drop",
+            "drop PATH",
+            "drag a file onto the window and drop it",
+        )
+    },
+    plain("quit", "quit", "close the window and exit: ok or ok forced"),
 ];
+
+/// The built-in command called `name`.
+pub(crate) fn spec(name: &str) -> Option<&'static Spec> {
+    COMMANDS.iter().find(|spec| spec.name == name)
+}
 
 /// The lines after the command list in `help`.
 pub(crate) fn help_footer() -> Vec<String> {
@@ -149,20 +207,9 @@ pub(crate) fn help_footer() -> Vec<String> {
 
 /// The command lines of `help`: `synopsis - summary`.
 pub(crate) fn help_lines() -> impl Iterator<Item = String> {
-    USAGE
+    COMMANDS
         .iter()
-        .map(|(_, synopsis, summary)| format!("{synopsis} - {summary}"))
-}
-
-pub(crate) fn is_builtin(name: &str) -> bool {
-    USAGE.iter().any(|(n, _, _)| *n == name)
-}
-
-fn synopsis(name: &str) -> &'static str {
-    USAGE
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .map_or("", |(_, synopsis, _)| *synopsis)
+        .map(|spec| format!("{} - {}", spec.synopsis, spec.summary))
 }
 
 /// What `screenshot` was asked for.
@@ -177,13 +224,60 @@ pub(crate) struct Shot {
     pub(crate) no_pointer: bool,
 }
 
-/// One request line.
+/// One request line, by what it needs to run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Command {
+    Process(ProcessCommand),
+    Window(WindowCommand),
+    Interaction(Interaction),
+}
+
+/// About the process; a window selector is ignored (`info` reads it).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ProcessCommand {
     Help,
     Info,
     Windows,
+    WaitIdle {
+        quiet: Duration,
+        timeout: Duration,
+    },
+    RecordStop,
+    Appearance(Appearance),
+    Clip,
+    ClipSet(String),
+    Quit,
+    /// A command the app registered with `Remote::command`; `args` is the
+    /// raw remainder of the line.
+    Custom {
+        name: String,
+        args: String,
+    },
+}
+
+/// Needs the host's window state or renderer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum WindowCommand {
     Size,
+    WaitFor {
+        target: Target,
+        timeout: Duration,
+    },
+    WaitGone {
+        target: Target,
+        timeout: Duration,
+    },
+    Screenshot(Shot),
+    Record(PathBuf),
+    /// OS-logical window size.
+    Resize(Size),
+    Scale(f32),
+}
+
+/// Acts on or reads the window's widgets: pointer, keys, typing, drop,
+/// target lookups.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Interaction {
     /// `over` spreads the move from the current cursor across that time.
     Move {
         to: Point,
@@ -227,41 +321,13 @@ pub(crate) enum Command {
     Tree {
         all: bool,
     },
-    WaitFor {
-        target: Target,
-        timeout: Duration,
-    },
-    WaitGone {
-        target: Target,
-        timeout: Duration,
-    },
-    WaitIdle {
-        quiet: Duration,
-        timeout: Duration,
-    },
-    Screenshot(Shot),
-    Record(PathBuf),
-    RecordStop,
-    /// OS-logical window size.
-    Resize(Size),
-    Scale(f32),
-    Appearance(Appearance),
-    Clip,
-    ClipSet(String),
     Drop(PathBuf),
-    Quit,
-    /// A command the app registered with `Remote::command`; `args` is the
-    /// raw remainder of the line.
-    Custom {
-        name: String,
-        args: String,
-    },
 }
 
 /// The options a command accepts: name and number of values.
 pub(crate) type OptionSpec = &'static [(&'static str, usize)];
 
-pub(crate) const SCREENSHOT_OPTIONS: OptionSpec = &[
+const SCREENSHOT_OPTIONS: OptionSpec = &[
     ("--annotate", 0),
     ("--no-pointer", 0),
     ("--crop", 4),
@@ -348,13 +414,13 @@ impl Command {
         if name.is_empty() {
             return Err("empty command".to_owned());
         }
-        if !is_builtin(name) {
-            return Ok(Command::Custom {
+        let Some(spec) = spec(name) else {
+            return Ok(Command::Process(ProcessCommand::Custom {
                 name: name.to_owned(),
                 args: rest.to_owned(),
-            });
-        }
-        let usage = synopsis(name);
+            }));
+        };
+        let usage = spec.synopsis;
         let words: Vec<&str> = rest.split_whitespace().collect();
         let arity = |min: usize, max: usize| {
             if (min..=max).contains(&words.len()) {
@@ -372,8 +438,8 @@ impl Command {
                 Ok(())
             }
         };
-        let options = |spec: OptionSpec| {
-            split_options(rest, spec).map_err(|e| format!("{name}: {e}; usage: {usage}"))
+        let options = || {
+            split_options(rest, spec.options).map_err(|e| format!("{name}: {e}; usage: {usage}"))
         };
         // A macro, not a closure: the wrapped results have different types.
         macro_rules! value {
@@ -381,50 +447,51 @@ impl Command {
                 $result.map_err(|e: String| format!("{name}: {e}"))
             };
         }
+        use {Interaction as I, ProcessCommand as P, WindowCommand as W};
         let command = match name {
             "help" => {
                 arity(0, 0)?;
-                Command::Help
+                Command::Process(P::Help)
             }
             "info" => {
                 arity(0, 0)?;
-                Command::Info
+                Command::Process(P::Info)
             }
             "windows" => {
                 arity(0, 0)?;
-                Command::Windows
+                Command::Process(P::Windows)
             }
             "size" => {
                 arity(0, 0)?;
-                Command::Size
+                Command::Window(W::Size)
             }
             "move" => {
                 arity(2, 3)?;
-                Command::Move {
+                Command::Interaction(I::Move {
                     to: value!(point(words[0], words[1]))?,
                     over: value!(spread(words.get(2).copied()))?,
-                }
+                })
             }
             "down" | "up" => {
                 arity(0, 1)?;
                 let button = value!(button(words.first().copied()))?;
-                if name == "down" {
-                    Command::Down(button)
+                Command::Interaction(if name == "down" {
+                    I::Down(button)
                 } else {
-                    Command::Up(button)
-                }
+                    I::Up(button)
+                })
             }
             "click" => {
                 arity(2, 4)?;
-                Command::Click(
+                Command::Interaction(I::Click(
                     value!(point(words[0], words[1]))?,
                     value!(button(words.get(2).copied()))?,
                     value!(held(words.get(3).copied()))?,
-                )
+                ))
             }
             "dblclick" => {
                 arity(2, 2)?;
-                Command::DoubleClick(value!(point(words[0], words[1]))?)
+                Command::Interaction(I::DoubleClick(value!(point(words[0], words[1]))?))
             }
             "drag" => {
                 arity(4, 6)?;
@@ -437,29 +504,29 @@ impl Command {
                     )?,
                     None => 10,
                 };
-                Command::Drag {
+                Command::Interaction(I::Drag {
                     from: value!(point(words[0], words[1]))?,
                     to: value!(point(words[2], words[3]))?,
                     steps,
                     over: value!(spread(words.get(5).copied()))?,
-                }
+                })
             }
             "scroll" => {
                 arity(3, 4)?;
-                Command::Scroll {
+                Command::Interaction(I::Scroll {
                     at: value!(point(words[0], words[1]))?,
                     dy: value!(number(words[2]))?,
                     dx: value!(words.get(3).map_or(Ok(0.0), |w| number(w)))?,
-                }
+                })
             }
             "key" | "keydown" | "keyup" => {
                 arity(1, 1)?;
                 let keystroke = keys::keystroke(words[0])?;
-                match name {
-                    "key" => Command::Key(keystroke),
-                    "keydown" => Command::KeyDown(keystroke),
-                    _ => Command::KeyUp(keystroke),
-                }
+                Command::Interaction(match name {
+                    "key" => I::Key(keystroke),
+                    "keydown" => I::KeyDown(keystroke),
+                    _ => I::KeyUp(keystroke),
+                })
             }
             "type" => {
                 let keystrokes = match escaped(rest) {
@@ -481,66 +548,66 @@ impl Command {
                             .collect()
                     }
                 };
-                Command::Type(keystrokes)
+                Command::Interaction(I::Type(keystrokes))
             }
             "tap" | "hover" | "find" => {
-                let (opts, target) = options(NTH_OPTIONS)?;
+                let (opts, target) = options()?;
                 required(target)?;
                 let mut nth = None;
                 for (_, values) in opts {
                     nth = Some(value!(positive(values[0], "--nth"))?);
                 }
                 let target = Target::parse(target);
-                match name {
-                    "tap" => Command::Tap { target, nth },
-                    "hover" => Command::Hover { target, nth },
-                    _ => Command::Find { target, nth },
-                }
+                Command::Interaction(match name {
+                    "tap" => I::Tap { target, nth },
+                    "hover" => I::Hover { target, nth },
+                    _ => I::Find { target, nth },
+                })
             }
             "find-all" => {
                 required(rest)?;
-                Command::FindAll(Target::parse(rest.trim_start()))
+                Command::Interaction(I::FindAll(Target::parse(rest.trim_start())))
             }
             "focused" => {
                 arity(0, 0)?;
-                Command::Focused
+                Command::Interaction(I::Focused)
             }
             "tree" => {
-                let (opts, rest) = options(TREE_OPTIONS)?;
+                let (opts, rest) = options()?;
                 if !rest.is_empty() {
                     return Err(format!("{name}: wrong number of arguments; usage: {usage}"));
                 }
-                Command::Tree {
+                Command::Interaction(I::Tree {
                     all: !opts.is_empty(),
-                }
+                })
             }
             "wait-for" | "wait-gone" => {
-                let (opts, target) = options(TIMEOUT_OPTIONS)?;
+                let (opts, target) = options()?;
                 required(target)?;
                 let timeout = value!(timeout_from(&opts, 5000))?;
                 let target = Target::parse(target);
-                if name == "wait-for" {
-                    Command::WaitFor { target, timeout }
+                Command::Window(if name == "wait-for" {
+                    W::WaitFor { target, timeout }
                 } else {
-                    Command::WaitGone { target, timeout }
-                }
+                    W::WaitGone { target, timeout }
+                })
             }
             "wait-idle" => {
-                let (opts, rest) = options(TIMEOUT_OPTIONS)?;
+                let (opts, rest) = options()?;
                 let words: Vec<&str> = rest.split_whitespace().collect();
                 if words.len() > 1 {
                     return Err(format!("{name}: wrong number of arguments; usage: {usage}"));
                 }
-                Command::WaitIdle {
+                Command::Process(P::WaitIdle {
                     quiet: match words.first() {
                         Some(&ms) => value!(millis(Some(ms)))?,
                         None => Duration::from_millis(200),
                     },
                     timeout: value!(timeout_from(&opts, 10_000))?,
-                }
+                })
             }
             "screenshot" => {
-                let (opts, path) = options(SCREENSHOT_OPTIONS)?;
+                let (opts, path) = options()?;
                 required(path)?;
                 let mut shot = Shot {
                     path: PathBuf::from(path),
@@ -571,46 +638,46 @@ impl Command {
                         }
                     }
                 }
-                Command::Screenshot(shot)
+                Command::Window(W::Screenshot(shot))
             }
             "record" => {
                 required(rest)?;
-                Command::Record(PathBuf::from(rest))
+                Command::Window(W::Record(PathBuf::from(rest)))
             }
             "record-stop" => {
                 arity(0, 0)?;
-                Command::RecordStop
+                Command::Process(P::RecordStop)
             }
             "resize" => {
                 arity(2, 2)?;
-                Command::Resize(Size::new(
+                Command::Window(W::Resize(Size::new(
                     value!(parse_extent(words[0]))?,
                     value!(parse_extent(words[1]))?,
-                ))
+                )))
             }
             "scale" => {
                 arity(1, 1)?;
-                Command::Scale(value!(parse_scale(words[0]))?)
+                Command::Window(W::Scale(value!(parse_scale(words[0]))?))
             }
             "appearance" => {
                 arity(1, 1)?;
-                Command::Appearance(value!(parse_appearance(words[0]))?)
+                Command::Process(P::Appearance(value!(parse_appearance(words[0]))?))
             }
             "clip" => {
                 arity(0, 0)?;
-                Command::Clip
+                Command::Process(P::Clip)
             }
-            "clip-set" => Command::ClipSet(match escaped(rest) {
+            "clip-set" => Command::Process(P::ClipSet(match escaped(rest) {
                 Some(text) => value!(unescape(text))?,
                 None => rest.to_owned(),
-            }),
+            })),
             "drop" => {
                 required(rest)?;
-                Command::Drop(PathBuf::from(rest))
+                Command::Interaction(I::Drop(PathBuf::from(rest)))
             }
             "quit" => {
                 arity(0, 0)?;
-                Command::Quit
+                Command::Process(P::Quit)
             }
             other => unreachable!("built-in command {other} without a parser"),
         };
@@ -795,17 +862,17 @@ mod tests {
             Request::parse("@2 tap Save").unwrap(),
             Request {
                 window: Some(2),
-                command: Command::Tap {
+                command: Command::Interaction(Interaction::Tap {
                     target: Target::Text("Save".into()),
                     nth: None
-                }
+                })
             }
         );
         assert_eq!(
             Request::parse("tree").unwrap(),
             Request {
                 window: None,
-                command: Command::Tree { all: false }
+                command: Command::Interaction(Interaction::Tree { all: false })
             }
         );
         assert_eq!(
@@ -826,39 +893,46 @@ mod tests {
     fn unknown_names_fall_through_to_custom() {
         assert_eq!(
             Command::parse("palette").unwrap(),
-            Command::Custom {
+            Command::Process(ProcessCommand::Custom {
                 name: "palette".into(),
                 args: String::new()
-            }
+            })
         );
         assert_eq!(
             Command::parse("restart now  please").unwrap(),
-            Command::Custom {
+            Command::Process(ProcessCommand::Custom {
                 name: "restart".into(),
                 args: "now  please".into()
-            }
+            })
         );
+    }
+
+    #[test]
+    fn every_catalogue_command_has_a_parser() {
+        for spec in COMMANDS {
+            let _ = Command::parse(spec.name);
+        }
     }
 
     #[test]
     fn targets_and_nth() {
         assert_eq!(
             Command::parse("tap --nth 2 Save").unwrap(),
-            Command::Tap {
+            Command::Interaction(Interaction::Tap {
                 target: Target::Text("Save".into()),
                 nth: Some(2)
-            }
+            })
         );
         assert_eq!(
             Command::parse("find Row 60").unwrap(),
-            Command::Find {
+            Command::Interaction(Interaction::Find {
                 target: Target::Text("Row 60".into()),
                 nth: None
-            }
+            })
         );
         assert_eq!(
             Command::parse("find-all ~Row").unwrap(),
-            Command::FindAll(Target::Contains("Row".into()))
+            Command::Interaction(Interaction::FindAll(Target::Contains("Row".into())))
         );
         assert!(Command::parse("find --nth 0 Save").is_err());
         assert_eq!(
@@ -871,10 +945,10 @@ mod tests {
     fn hover_takes_a_target_like_tap() {
         assert_eq!(
             Command::parse("hover --nth 2 =#rows").unwrap(),
-            Command::Hover {
+            Command::Interaction(Interaction::Hover {
                 target: Target::Text("#rows".into()),
                 nth: Some(2)
-            }
+            })
         );
         assert_eq!(
             Command::parse("hover").unwrap_err(),
@@ -886,30 +960,32 @@ mod tests {
     fn wait_and_tree_options() {
         assert_eq!(
             Command::parse("wait-for --timeout 300 Saved Ada").unwrap(),
-            Command::WaitFor {
+            Command::Window(WindowCommand::WaitFor {
                 target: Target::Text("Saved Ada".into()),
                 timeout: Duration::from_millis(300)
-            }
+            })
         );
         assert_eq!(
             Command::parse("wait-gone #name").unwrap(),
-            Command::WaitGone {
+            Command::Window(WindowCommand::WaitGone {
                 target: Target::Id("name".into()),
                 timeout: Duration::from_millis(5000)
-            }
+            })
         );
         assert_eq!(
             Command::parse("tree --all").unwrap(),
-            Command::Tree { all: true }
+            Command::Interaction(Interaction::Tree { all: true })
         );
         assert!(Command::parse("tree extra").is_err());
     }
 
     #[test]
     fn wait_idle_takes_quiet_time_and_timeout() {
-        let idle = |quiet, timeout| Command::WaitIdle {
-            quiet: Duration::from_millis(quiet),
-            timeout: Duration::from_millis(timeout),
+        let idle = |quiet, timeout| {
+            Command::Process(ProcessCommand::WaitIdle {
+                quiet: Duration::from_millis(quiet),
+                timeout: Duration::from_millis(timeout),
+            })
         };
         assert_eq!(Command::parse("wait-idle").unwrap(), idle(200, 10_000));
         assert_eq!(Command::parse("wait-idle 50").unwrap(), idle(50, 10_000));
@@ -959,7 +1035,7 @@ mod tests {
 
     #[test]
     fn screenshot_options_and_path_with_spaces() {
-        let Command::Screenshot(shot) =
+        let Command::Window(WindowCommand::Screenshot(shot)) =
             Command::parse("screenshot --annotate --crop 0 0 200 80 --zoom 4 /tmp/a b.png")
                 .unwrap()
         else {
@@ -973,7 +1049,8 @@ mod tests {
             Some(Rect::new(Point::ORIGIN, Size::new(200.0, 80.0)))
         );
         assert_eq!(shot.path, PathBuf::from("/tmp/a b.png"));
-        let Command::Screenshot(shot) = Command::parse("screenshot --no-pointer x.png").unwrap()
+        let Command::Window(WindowCommand::Screenshot(shot)) =
+            Command::parse("screenshot --no-pointer x.png").unwrap()
         else {
             panic!("not a screenshot");
         };
@@ -989,18 +1066,18 @@ mod tests {
     fn click_with_modifiers_and_type_keeps_spaces() {
         assert_eq!(
             Command::parse("click 10 20 right ctrl+shift").unwrap(),
-            Command::Click(
+            Command::Interaction(Interaction::Click(
                 Point::new(10.0, 20.0),
                 MouseButton::Right,
                 Modifiers::control_shift()
-            )
+            ))
         );
         let typed = |text: &str| {
-            Command::Type(
+            Command::Interaction(Interaction::Type(
                 text.chars()
                     .map(|c| keys::character(c, Modifiers::none()))
                     .collect(),
-            )
+            ))
         };
         assert_eq!(
             Command::parse("type hello  world").unwrap(),
@@ -1017,17 +1094,19 @@ mod tests {
         let enter = keys::named("enter", Modifiers::none());
         let tab = keys::named("tab", Modifiers::none());
         let ch = |c| keys::character(c, Modifiers::none());
+        let typed = |keys| Command::Interaction(Interaction::Type(keys));
+        let clip_set = |text: &str| Command::Process(ProcessCommand::ClipSet(text.into()));
         assert_eq!(
             Command::parse("type -e a\\nb\\t\\\\").unwrap(),
-            Command::Type(vec![ch('a'), enter.clone(), ch('b'), tab, ch('\\')])
+            typed(vec![ch('a'), enter.clone(), ch('b'), tab, ch('\\')])
         );
         assert_eq!(
             Command::parse("type -e Ada\\n").unwrap(),
-            Command::Type(vec![ch('A'), ch('d'), ch('a'), enter.clone()])
+            typed(vec![ch('A'), ch('d'), ch('a'), enter.clone()])
         );
         assert_eq!(
             Command::parse("type -e a  b").unwrap(),
-            Command::Type(vec![ch('a'), ch(' '), ch(' '), ch('b')])
+            typed(vec![ch('a'), ch(' '), ch(' '), ch('b')])
         );
         assert_eq!(
             Command::parse("type -e a\\xb").unwrap_err(),
@@ -1043,12 +1122,9 @@ mod tests {
         );
         assert_eq!(
             Command::parse("clip-set -e a\\nb\\\\").unwrap(),
-            Command::ClipSet("a\nb\\".into())
+            clip_set("a\nb\\")
         );
-        assert_eq!(
-            Command::parse("clip-set a\\nb").unwrap(),
-            Command::ClipSet("a\\nb".into())
-        );
+        assert_eq!(Command::parse("clip-set a\\nb").unwrap(), clip_set("a\\nb"));
         assert_eq!(
             Command::parse("clip-set -e \\q").unwrap_err(),
             "clip-set: unknown escape \\q (use \\n, \\t, \\\\)"
@@ -1064,7 +1140,7 @@ mod tests {
         );
         assert!(matches!(
             Command::parse("key left").unwrap(),
-            Command::Key(_)
+            Command::Interaction(Interaction::Key(_))
         ));
     }
 }
