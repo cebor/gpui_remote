@@ -209,7 +209,7 @@ impl Platform for RemotePlatform {
         state
             .windows
             .iter()
-            .find(|w| w.state.borrow().active)
+            .find(|w| w.is_active())
             .map(|w| w.handle)
     }
 

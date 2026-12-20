@@ -27,6 +27,30 @@ impl<T> Size<T> {
     }
 }
 
+impl From<Point> for gpui::Point<gpui::Pixels> {
+    fn from(p: Point) -> Self {
+        gpui::point(gpui::px(p.x), gpui::px(p.y))
+    }
+}
+
+impl From<gpui::Point<gpui::Pixels>> for Point {
+    fn from(p: gpui::Point<gpui::Pixels>) -> Self {
+        Self::new(f32::from(p.x), f32::from(p.y))
+    }
+}
+
+impl From<Size> for gpui::Size<gpui::Pixels> {
+    fn from(s: Size) -> Self {
+        gpui::size(gpui::px(s.width), gpui::px(s.height))
+    }
+}
+
+impl From<gpui::Size<gpui::Pixels>> for Size {
+    fn from(s: gpui::Size<gpui::Pixels>) -> Self {
+        Self::new(f32::from(s.width), f32::from(s.height))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) struct Rect {
     pub x: f32,

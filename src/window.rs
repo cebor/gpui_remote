@@ -23,28 +23,28 @@ use gpui_renderer_wgpu::WgpuHeadlessRenderer;
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 
 use crate::geometry;
-use crate::image::Frame;
+use crate::image::{Frame, too_large};
 use crate::platform::{HostShared, RemoteDisplay};
 use crate::target::{self, Node};
 
 /// The shortest time between two frames, as a 60 Hz display paces them.
 pub(crate) const FRAME: Duration = Duration::from_millis(16);
 
-pub(crate) struct WindowState {
-    pub(crate) size: Size<Pixels>,
-    pub(crate) scale: f32,
-    pub(crate) min_size: Option<Size<Pixels>>,
-    pub(crate) title: String,
-    pub(crate) active: bool,
+struct WindowState {
+    size: Size<Pixels>,
+    scale: f32,
+    min_size: Option<Size<Pixels>>,
+    title: String,
+    active: bool,
     fullscreen: bool,
-    pub(crate) closed: bool,
+    closed: bool,
     /// Where the pointer is, `None` before it first moves.
-    pub(crate) mouse: Option<Point<Pixels>>,
-    pub(crate) pressed: Option<MouseButton>,
+    mouse: Option<Point<Pixels>>,
+    pressed: Option<MouseButton>,
     input_handler: Option<PlatformInputHandler>,
     tree: Option<accesskit::TreeUpdate>,
     /// gpui asked for a frame that has not run yet.
-    pub(crate) frame_pending: bool,
+    frame_pending: bool,
     /// A task that runs the frame is spawned.
     frame_queued: bool,
     last_frame: Instant,
@@ -68,7 +68,7 @@ type Slot<T> = fn(&mut Callbacks) -> &mut Option<T>;
 
 pub(crate) struct WindowShared {
     pub(crate) handle: AnyWindowHandle,
-    pub(crate) state: RefCell<WindowState>,
+    state: RefCell<WindowState>,
     callbacks: RefCell<Callbacks>,
     renderer: RefCell<WgpuHeadlessRenderer>,
     atlas: Arc<dyn PlatformAtlas>,
@@ -135,8 +135,61 @@ impl WindowShared {
     }
 
     pub(crate) fn logical_size(&self) -> geometry::Size {
-        let (size, _) = self.geometry();
-        geometry::Size::new(f32::from(size.width), f32::from(size.height))
+        self.geometry().0.into()
+    }
+
+    /// Where the pointer is (`None` before it first moves) and which button
+    /// is held.
+    pub(crate) fn pointer(&self) -> (Option<geometry::Point>, Option<MouseButton>) {
+        let state = self.state.borrow();
+        (state.mouse.map(Into::into), state.pressed)
+    }
+
+    pub(crate) fn scale(&self) -> f32 {
+        self.state.borrow().scale
+    }
+
+    pub(crate) fn title(&self) -> String {
+        self.state.borrow().title.clone()
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.borrow().closed
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.state.borrow().active
+    }
+
+    /// gpui asked for a frame that has not run yet.
+    pub(crate) fn frame_pending(&self) -> bool {
+        self.state.borrow().frame_pending
+    }
+
+    /// Resizes to OS-logical `size`, at least the minimum size: the size it
+    /// got, or why the frame would be too large.
+    pub(crate) fn resize_to(&self, size: geometry::Size) -> Result<geometry::Size, String> {
+        let (clamped, scale) = {
+            let state = self.state.borrow();
+            (clamp(size.into(), state.min_size), state.scale)
+        };
+        let clamped = geometry::Size::from(clamped);
+        if let Some(e) = too_large(clamped, scale) {
+            return Err(e);
+        }
+        self.state.borrow_mut().size = clamped.into();
+        self.fire_resize();
+        Ok(clamped)
+    }
+
+    /// Sets the OS scale factor, unless the frame would be too large.
+    pub(crate) fn set_scale(&self, scale: f32) -> Result<(), String> {
+        if let Some(e) = too_large(self.logical_size(), scale) {
+            return Err(e);
+        }
+        self.state.borrow_mut().scale = scale;
+        self.fire_resize();
+        Ok(())
     }
 
     /// The pixel size of a frame.
@@ -201,7 +254,7 @@ impl WindowShared {
     }
 
     /// Tells gpui the window has its current size and scale.
-    pub(crate) fn fire_resize(&self) {
+    fn fire_resize(&self) {
         let (size, scale) = self.geometry();
         self.call(|c| &mut c.resize, |resize| resize(size, scale));
     }
@@ -279,7 +332,7 @@ impl WindowShared {
 }
 
 /// `size` grown to `min_size`.
-pub(crate) fn clamp(size: Size<Pixels>, min_size: Option<Size<Pixels>>) -> Size<Pixels> {
+fn clamp(size: Size<Pixels>, min_size: Option<Size<Pixels>>) -> Size<Pixels> {
     match min_size {
         Some(min) => Size {
             width: size.width.max(min.width),

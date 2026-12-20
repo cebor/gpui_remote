@@ -18,7 +18,7 @@ use gpui::{
     App, Application, AsyncApp, BackgroundExecutor, ExternalPaths, FileDropEvent,
     ForegroundExecutor, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformDispatcher,
-    PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, px,
+    PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase,
 };
 use gpui_renderer_wgpu::WgpuHeadlessRenderer;
 use smallvec::smallvec;
@@ -195,18 +195,6 @@ fn answer(line: &str, requests: &async_channel::Sender<(Request, ReplyTx)>) -> R
     }
 }
 
-fn gpui_point(p: Point) -> gpui::Point<Pixels> {
-    gpui::point(px(p.x), px(p.y))
-}
-
-fn our_point(p: gpui::Point<Pixels>) -> Point {
-    Point::new(f32::from(p.x), f32::from(p.y))
-}
-
-fn gpui_size(s: Size) -> gpui::Size<Pixels> {
-    gpui::size(px(s.width), px(s.height))
-}
-
 /// `steps` evenly spaced points from `from` (exclusive) to `to` (inclusive).
 fn path(from: Point, to: Point, steps: u32) -> impl Iterator<Item = Point> {
     (1..=steps).map(move |i| {
@@ -321,9 +309,7 @@ impl Host {
     }
 
     fn frame_pending_any(&self) -> bool {
-        self.windows()
-            .iter()
-            .any(|w| w.state.borrow().frame_pending)
+        self.windows().iter().any(|w| w.frame_pending())
     }
 
     fn held(&self) -> Modifiers {
@@ -457,14 +443,13 @@ impl Host {
             .enumerate()
             .map(|(i, window)| {
                 let size = window.logical_size();
-                let state = window.state.borrow();
                 format!(
                     "{} {}x{} scale {} title=\"{}\"",
                     i + 1,
                     size.width,
                     size.height,
-                    state.scale,
-                    target::escape_full(&state.title)
+                    window.scale(),
+                    target::escape_full(&window.title())
                 )
             })
             .collect();
@@ -484,7 +469,7 @@ impl Host {
                 " size {}x{} scale {}",
                 size.width,
                 size.height,
-                window.state.borrow().scale
+                window.scale()
             )
         });
         let state = self.shared.state.borrow();
@@ -563,7 +548,7 @@ impl Host {
     /// way a hand moves a mouse.
     async fn input(&self, window: &WindowShared, events: Vec<PlatformInput>) -> Reply {
         for event in events {
-            if window.state.borrow().closed {
+            if window.is_closed() {
                 break;
             }
             window.dispatch(event);
@@ -573,13 +558,13 @@ impl Host {
     }
 
     fn mouse(&self, window: &WindowShared) -> gpui::Point<Pixels> {
-        window.state.borrow().mouse.unwrap_or_default()
+        window.pointer().0.unwrap_or_default().into()
     }
 
     fn moved(&self, window: &WindowShared, to: Point) -> PlatformInput {
         PlatformInput::MouseMove(MouseMoveEvent {
-            position: gpui_point(to),
-            pressed_button: window.state.borrow().pressed,
+            position: to.into(),
+            pressed_button: window.pointer().1,
             modifiers: self.held(),
         })
     }
@@ -624,7 +609,7 @@ impl Host {
     ) -> Reply {
         let held = self.held();
         let with = held | modifiers;
-        let at = gpui_point(at);
+        let at = at.into();
         let mut events = Vec::new();
         if modifiers.modified() {
             events.push(modifiers_changed(with));
@@ -653,11 +638,11 @@ impl Host {
     ) {
         let start = Instant::now();
         for (i, at) in (1u32..).zip(points) {
-            if window.state.borrow().closed {
+            if window.is_closed() {
                 return;
             }
             window.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position: gpui_point(at),
+                position: at.into(),
                 pressed_button: pressed,
                 modifiers: self.held(),
             }));
@@ -684,12 +669,7 @@ impl Host {
         match command {
             W::Size => {
                 let size = window.logical_size();
-                Reply::ok_with(format!(
-                    "{} {} {}",
-                    size.width,
-                    size.height,
-                    window.state.borrow().scale
-                ))
+                Reply::ok_with(format!("{} {} {}", size.width, size.height, window.scale()))
             }
             W::WaitFor { target, timeout } => {
                 self.wait_target(window, target, true, timeout, cx).await
@@ -703,30 +683,20 @@ impl Host {
             W::Resize(_) | W::Scale(_) if self.recording_of(window) => {
                 Reply::err("stop the recording first")
             }
-            W::Resize(size) => {
-                let (min_size, scale) = {
-                    let state = window.state.borrow();
-                    (state.min_size, state.scale)
-                };
-                let size = crate::window::clamp(gpui_size(size), min_size);
-                let size = Size::new(f32::from(size.width), f32::from(size.height));
-                if let Some(e) = image::too_large(size, scale) {
-                    return Reply::err(e);
+            W::Resize(size) => match window.resize_to(size) {
+                Ok(size) => {
+                    self.settle().await;
+                    Reply::ok_with(format!("{} {}", size.width, size.height))
                 }
-                window.state.borrow_mut().size = gpui_size(size);
-                window.fire_resize();
-                self.settle().await;
-                Reply::ok_with(format!("{} {}", size.width, size.height))
-            }
-            W::Scale(scale) => {
-                if let Some(e) = image::too_large(window.logical_size(), scale) {
-                    return Reply::err(e);
+                Err(e) => Reply::err(e),
+            },
+            W::Scale(scale) => match window.set_scale(scale) {
+                Ok(()) => {
+                    self.settle().await;
+                    Reply::ok()
                 }
-                window.state.borrow_mut().scale = scale;
-                window.fire_resize();
-                self.settle().await;
-                Reply::ok()
-            }
+                Err(e) => Reply::err(e),
+            },
         }
     }
 
@@ -744,11 +714,11 @@ impl Host {
                 self.input(window, vec![event]).await
             }
             I::Move { to, over } => {
-                let from = window.state.borrow().mouse.map_or(to, our_point);
+                let (from, pressed) = window.pointer();
+                let from = from.unwrap_or(to);
                 let steps = u32::try_from(over.as_millis() / 16)
                     .unwrap_or(u32::MAX)
                     .max(1);
-                let pressed = window.state.borrow().pressed;
                 self.glide(
                     window,
                     path(from, to, steps).collect(),
@@ -770,7 +740,7 @@ impl Host {
             I::Click(at, button, modifiers) => self.click(window, at, button, modifiers).await,
             I::DoubleClick(at) => {
                 let held = self.held();
-                let p = gpui_point(at);
+                let p = at.into();
                 let events = vec![
                     self.moved(window, at),
                     self.pressed(p, MouseButton::Left, held, 1),
@@ -789,7 +759,7 @@ impl Host {
                 let held = self.held();
                 let start = vec![
                     self.moved(window, from),
-                    self.pressed(gpui_point(from), MouseButton::Left, held, 1),
+                    self.pressed(from.into(), MouseButton::Left, held, 1),
                 ];
                 let _ = self.input(window, start).await;
                 self.glide(
@@ -799,14 +769,14 @@ impl Host {
                     over / steps,
                 )
                 .await;
-                let release = self.released(gpui_point(to), MouseButton::Left, held, 1);
+                let release = self.released(to.into(), MouseButton::Left, held, 1);
                 self.input(window, vec![release]).await
             }
             I::Scroll { at, dx, dy } => {
                 let events = vec![
                     self.moved(window, at),
                     PlatformInput::Scroll(ScrollEvent {
-                        position: gpui_point(at),
+                        position: at.into(),
                         delta: ScrollDelta::Lines(gpui::point(dx, dy)),
                         modifiers: self.held(),
                         touch_phase: TouchPhase::Moved,
@@ -928,10 +898,14 @@ impl Host {
                 Reply::list(lines)
             }
             I::Drop(path) => {
-                let position = window.state.borrow().mouse.unwrap_or_else(|| {
-                    let size = window.logical_size();
-                    gpui_point(Point::new(size.width / 2.0, size.height / 2.0))
-                });
+                let position = window
+                    .pointer()
+                    .0
+                    .unwrap_or_else(|| {
+                        let size = window.logical_size();
+                        Point::new(size.width / 2.0, size.height / 2.0)
+                    })
+                    .into();
                 // The pointer comes into the window with the file, so the
                 // window is back in pointer mode after any typing (gpui
                 // ignores hover, and so drop targets, after a key press).
@@ -977,13 +951,13 @@ impl Host {
 
     /// Render, annotate, crop, zoom, write.
     async fn screenshot(&self, window: &WindowShared, shot: Shot, cx: &mut AsyncApp) -> Reply {
-        let scale = window.state.borrow().scale;
-        let mouse = window.state.borrow().mouse;
+        let scale = window.scale();
+        let mouse = window.pointer().0;
         if shot.no_pointer
             && let Some(position) = mouse
         {
             window.dispatch(PlatformInput::MouseExited(MouseExitEvent {
-                position,
+                position: position.into(),
                 pressed_button: None,
                 modifiers: self.held(),
             }));
@@ -998,7 +972,7 @@ impl Host {
             && let Some(position) = mouse
         {
             window.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position,
+                position: position.into(),
                 pressed_button: None,
                 modifiers: self.held(),
             }));
@@ -1106,7 +1080,7 @@ impl Host {
                     _ => return,
                 }
             };
-            let window = window.filter(|w| !w.state.borrow().closed);
+            let window = window.filter(|w| !w.is_closed());
             let Some(window) = window else {
                 if let Some(recording) = self.recording.borrow_mut().take() {
                     let path = recording.path.clone();
@@ -1133,12 +1107,9 @@ impl Host {
             let Some(mut frame) = window.capture(cx) else {
                 continue;
             };
-            let (mouse, pressed, scale) = {
-                let state = window.state.borrow();
-                (state.mouse, state.pressed.is_some(), state.scale)
-            };
+            let (mouse, pressed) = window.pointer();
             if let Some(at) = mouse {
-                image::draw_pointer(&mut frame, our_point(at), scale, pressed);
+                image::draw_pointer(&mut frame, at, window.scale(), pressed.is_some());
             }
             let mut recording = self.recording.borrow_mut();
             let Some(recording) = recording.as_mut().filter(|r| r.number == number) else {
