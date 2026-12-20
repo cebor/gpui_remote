@@ -67,6 +67,7 @@ mod interact;
 mod keys;
 mod platform;
 mod protocol;
+mod record;
 mod remote;
 mod reply;
 mod target;
