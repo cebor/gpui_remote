@@ -63,6 +63,7 @@ mod host;
 mod image;
 #[cfg(feature = "cli")]
 mod install;
+mod interact;
 mod keys;
 mod platform;
 mod protocol;

@@ -15,20 +15,17 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Application, AsyncApp, BackgroundExecutor, ExternalPaths, FileDropEvent,
-    ForegroundExecutor, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformDispatcher,
-    PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase,
+    App, Application, AsyncApp, BackgroundExecutor, ForegroundExecutor, Modifiers, MouseExitEvent,
+    MouseMoveEvent, Platform, PlatformDispatcher, PlatformInput,
 };
 use gpui_renderer_wgpu::WgpuHeadlessRenderer;
-use smallvec::smallvec;
 
 use crate::args::HostArgs;
 use crate::channel::{self, Inflight};
 use crate::dispatcher::{Activity, CountingDispatcher, Heartbeat};
-use crate::geometry::{Point, Size};
+use crate::geometry::Size;
 use crate::image::{self, Frame};
-use crate::keys::{key_down_events, key_events, key_up_events};
+use crate::interact;
 use crate::platform::{HostShared, HostState, RemotePlatform};
 use crate::protocol::{self, Command, Interaction, ProcessCommand, Request, Shot, WindowCommand};
 use crate::reply::Reply;
@@ -180,32 +177,6 @@ fn answer(line: &str, requests: &async_channel::Sender<(Request, ReplyTx)>) -> R
             }
         }
     }
-}
-
-/// `steps` evenly spaced points from `from` (exclusive) to `to` (inclusive).
-fn path(from: Point, to: Point, steps: u32) -> impl Iterator<Item = Point> {
-    (1..=steps).map(move |i| {
-        let t = i as f32 / steps as f32;
-        Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)
-    })
-}
-
-/// `held` without the modifiers in `released`.
-fn without(held: Modifiers, released: Modifiers) -> Modifiers {
-    Modifiers {
-        control: held.control && !released.control,
-        alt: held.alt && !released.alt,
-        shift: held.shift && !released.shift,
-        platform: held.platform && !released.platform,
-        function: held.function && !released.function,
-    }
-}
-
-fn modifiers_changed(modifiers: Modifiers) -> PlatformInput {
-    PlatformInput::ModifiersChanged(ModifiersChangedEvent {
-        modifiers,
-        ..Default::default()
-    })
 }
 
 fn app_name() -> String {
@@ -496,121 +467,6 @@ impl Host {
             }
         }
     }
-
-    /// Delivers events one at a time, letting the app settle after each, the
-    /// way a hand moves a mouse.
-    async fn input(&self, window: &WindowShared, events: Vec<PlatformInput>) -> Reply {
-        for event in events {
-            if window.is_closed() {
-                break;
-            }
-            window.dispatch(event);
-            self.settle().await;
-        }
-        Reply::ok()
-    }
-
-    fn mouse(&self, window: &WindowShared) -> gpui::Point<Pixels> {
-        window.pointer().0.unwrap_or_default().into()
-    }
-
-    fn moved(&self, window: &WindowShared, to: Point) -> PlatformInput {
-        PlatformInput::MouseMove(MouseMoveEvent {
-            position: to.into(),
-            pressed_button: window.pointer().1,
-            modifiers: self.held(),
-        })
-    }
-
-    fn pressed(
-        &self,
-        at: gpui::Point<Pixels>,
-        button: MouseButton,
-        modifiers: Modifiers,
-        click_count: usize,
-    ) -> PlatformInput {
-        PlatformInput::MouseDown(MouseDownEvent {
-            button,
-            position: at,
-            modifiers,
-            click_count,
-            first_mouse: false,
-        })
-    }
-
-    fn released(
-        &self,
-        at: gpui::Point<Pixels>,
-        button: MouseButton,
-        modifiers: Modifiers,
-        click_count: usize,
-    ) -> PlatformInput {
-        PlatformInput::MouseUp(MouseUpEvent {
-            button,
-            position: at,
-            modifiers,
-            click_count,
-        })
-    }
-
-    async fn click(
-        &self,
-        window: &WindowShared,
-        at: Point,
-        button: MouseButton,
-        modifiers: Modifiers,
-    ) -> Reply {
-        let held = self.held();
-        let with = held | modifiers;
-        let at = at.into();
-        let mut events = Vec::new();
-        if modifiers.modified() {
-            events.push(modifiers_changed(with));
-        }
-        events.push(PlatformInput::MouseMove(MouseMoveEvent {
-            position: at,
-            pressed_button: None,
-            modifiers: with,
-        }));
-        events.push(self.pressed(at, button, with, 1));
-        events.push(self.released(at, button, with, 1));
-        if modifiers.modified() {
-            events.push(modifiers_changed(held));
-        }
-        self.input(window, events).await
-    }
-
-    /// Moves along `points`, one every `interval`, or settling after each
-    /// when `interval` is zero.
-    async fn glide(
-        &self,
-        window: &WindowShared,
-        points: Vec<Point>,
-        pressed: Option<MouseButton>,
-        interval: Duration,
-    ) {
-        let start = Instant::now();
-        for (i, at) in (1u32..).zip(points) {
-            if window.is_closed() {
-                return;
-            }
-            window.dispatch(PlatformInput::MouseMove(MouseMoveEvent {
-                position: at.into(),
-                pressed_button: pressed,
-                modifiers: self.held(),
-            }));
-            if interval.is_zero() {
-                self.settle().await;
-            } else {
-                let due = start + interval * i;
-                let wait = due.saturating_duration_since(Instant::now());
-                if !wait.is_zero() {
-                    self.sleep(wait).await;
-                }
-            }
-        }
-    }
-
     /// A command that needs one window's state or renderer.
     async fn window_command(
         self: &Rc<Self>,
@@ -653,229 +509,52 @@ impl Host {
         }
     }
 
-    /// An action on or a lookup in one window's widgets.
+    /// An action on or a lookup in one window's widgets, as `interact::plan`
+    /// lays it out.
     async fn interaction(
         &self,
         window: &Rc<WindowShared>,
         interaction: Interaction,
         cx: &mut AsyncApp,
     ) -> Reply {
-        use Interaction as I;
-        match interaction {
-            I::Move { to, over } if over.is_zero() => {
-                let event = self.moved(window, to);
-                self.input(window, vec![event]).await
+        let (pointer, pressed) = window.pointer();
+        let plan = interact::plan(
+            interaction,
+            self.held(),
+            pointer,
+            pressed,
+            window.logical_size(),
+            || window.inventory(cx),
+        );
+        self.shared.state.borrow_mut().held = plan.held;
+        self.deliver(window, plan.events, plan.interval).await;
+        plan.reply
+    }
+
+    /// Delivers `events` as a hand would: settling after each when
+    /// `interval` is zero, otherwise one every `interval` and settling after
+    /// the last. Stops when the window closes.
+    async fn deliver(&self, window: &WindowShared, events: Vec<PlatformInput>, interval: Duration) {
+        let start = Instant::now();
+        let mut sent = false;
+        for (i, event) in (0u32..).zip(events) {
+            if window.is_closed() {
+                break;
             }
-            I::Move { to, over } => {
-                let (from, pressed) = window.pointer();
-                let from = from.unwrap_or(to);
-                let steps = u32::try_from(over.as_millis() / 16)
-                    .unwrap_or(u32::MAX)
-                    .max(1);
-                self.glide(
-                    window,
-                    path(from, to, steps).collect(),
-                    pressed,
-                    over / steps,
-                )
-                .await;
+            if interval.is_zero() {
+                window.dispatch(event);
                 self.settle().await;
-                Reply::ok()
-            }
-            I::Down(button) => {
-                let event = self.pressed(self.mouse(window), button, self.held(), 1);
-                self.input(window, vec![event]).await
-            }
-            I::Up(button) => {
-                let event = self.released(self.mouse(window), button, self.held(), 1);
-                self.input(window, vec![event]).await
-            }
-            I::Click(at, button, modifiers) => self.click(window, at, button, modifiers).await,
-            I::DoubleClick(at) => {
-                let held = self.held();
-                let p = at.into();
-                let events = vec![
-                    self.moved(window, at),
-                    self.pressed(p, MouseButton::Left, held, 1),
-                    self.released(p, MouseButton::Left, held, 1),
-                    self.pressed(p, MouseButton::Left, held, 2),
-                    self.released(p, MouseButton::Left, held, 2),
-                ];
-                self.input(window, events).await
-            }
-            I::Drag {
-                from,
-                to,
-                steps,
-                over,
-            } => {
-                let held = self.held();
-                let start = vec![
-                    self.moved(window, from),
-                    self.pressed(from.into(), MouseButton::Left, held, 1),
-                ];
-                let _ = self.input(window, start).await;
-                self.glide(
-                    window,
-                    path(from, to, steps).collect(),
-                    Some(MouseButton::Left),
-                    over / steps,
-                )
-                .await;
-                let release = self.released(to.into(), MouseButton::Left, held, 1);
-                self.input(window, vec![release]).await
-            }
-            I::Scroll { at, dx, dy } => {
-                let events = vec![
-                    self.moved(window, at),
-                    PlatformInput::Scroll(ScrollEvent {
-                        position: at.into(),
-                        delta: ScrollDelta::Lines(gpui::point(dx, dy)),
-                        modifiers: self.held(),
-                        touch_phase: TouchPhase::Moved,
-                        source: ScrollSource::Pointer,
-                    }),
-                ];
-                self.input(window, events).await
-            }
-            I::Key(keystroke) => {
-                let events = key_events(&keystroke, self.held());
-                self.input(window, events).await
-            }
-            I::KeyDown(keystroke) => {
-                let held = self.held() | keystroke.modifiers;
-                self.shared.state.borrow_mut().held = held;
-                self.input(window, key_down_events(&keystroke, held)).await
-            }
-            I::KeyUp(keystroke) => {
-                let held = without(self.held(), keystroke.modifiers);
-                self.shared.state.borrow_mut().held = held;
-                self.input(window, key_up_events(&keystroke, held)).await
-            }
-            I::Type(keystrokes) => {
-                let held = self.held();
-                let events = keystrokes
-                    .iter()
-                    .flat_map(|k| key_events(k, held))
-                    .collect();
-                self.input(window, events).await
-            }
-            I::Tap { target, nth } => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                match target::pick(&nodes, &target, nth) {
-                    Ok(node) => {
-                        let (x, y) = target::centre(node.rect());
-                        let _ = self
-                            .click(
-                                window,
-                                Point::new(x, y),
-                                MouseButton::Left,
-                                Modifiers::none(),
-                            )
-                            .await;
-                        Reply::ok_with(format!("{x} {y}"))
-                    }
-                    Err(e) => Reply::err(e),
+            } else {
+                let wait = (start + interval * i).saturating_duration_since(Instant::now());
+                if !wait.is_zero() {
+                    self.sleep(wait).await;
                 }
+                window.dispatch(event);
             }
-            I::Hover { target, nth } => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                match target::pick(&nodes, &target, nth) {
-                    Ok(node) => {
-                        let (x, y) = target::centre(node.rect());
-                        let event = self.moved(window, Point::new(x, y));
-                        let _ = self.input(window, vec![event]).await;
-                        Reply::ok_with(format!("{x} {y}"))
-                    }
-                    Err(e) => Reply::err(e),
-                }
-            }
-            I::Find { target, nth } => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                match target::pick(&nodes, &target, nth) {
-                    Ok(node) => Reply::ok_with(target::rect_words(node.rect())),
-                    Err(e) => Reply::err(e),
-                }
-            }
-            I::FindAll(target) => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                let lines: Vec<String> = nodes
-                    .iter()
-                    .filter(|n| target.matches(n))
-                    .map(|n| {
-                        let words = target::rect_words(n.rect());
-                        if n.visible.is_some() {
-                            words
-                        } else {
-                            format!("{words} hidden")
-                        }
-                    })
-                    .collect();
-                if lines.is_empty() {
-                    Reply::err(target::not_found(&nodes, &target))
-                } else {
-                    Reply::list(lines)
-                }
-            }
-            I::Focused => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                match nodes.iter().find(|n| n.focused) {
-                    Some(node) => match node.visible {
-                        Some(visible) => Reply::ok_with(target::rect_words(visible)),
-                        None => {
-                            Reply::err(format!("not visible: {}", target::rect_words(node.bounds)))
-                        }
-                    },
-                    None => Reply::err("none"),
-                }
-            }
-            I::Tree { all } => {
-                let Some(nodes) = window.inventory(cx) else {
-                    return Reply::err("window closed");
-                };
-                let lines = target::filtered(&nodes, all)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, node)| target::node_line(i + 1, node))
-                    .collect();
-                Reply::list(lines)
-            }
-            I::Drop(path) => {
-                let position = window
-                    .pointer()
-                    .0
-                    .unwrap_or_else(|| {
-                        let size = window.logical_size();
-                        Point::new(size.width / 2.0, size.height / 2.0)
-                    })
-                    .into();
-                // The pointer comes into the window with the file, so the
-                // window is back in pointer mode after any typing (gpui
-                // ignores hover, and so drop targets, after a key press).
-                let events = vec![
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        pressed_button: None,
-                        modifiers: self.held(),
-                    }),
-                    PlatformInput::FileDrop(FileDropEvent::Entered {
-                        position,
-                        paths: ExternalPaths(smallvec![path]),
-                    }),
-                    PlatformInput::FileDrop(FileDropEvent::Submit { position }),
-                ];
-                self.input(window, events).await
-            }
+            sent = true;
+        }
+        if sent && !interval.is_zero() {
+            self.settle().await;
         }
     }
 
@@ -1172,13 +851,6 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn releasing_keeps_the_other_modifiers() {
-        let held = Modifiers::control_shift();
-        assert_eq!(without(held, Modifiers::shift()), Modifiers::control());
-        assert_eq!(without(held, held), Modifiers::none());
-    }
 
     #[test]
     fn stderr_keeps_the_first_64_kib_and_ends() {

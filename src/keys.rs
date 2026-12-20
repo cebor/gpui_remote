@@ -172,7 +172,7 @@ pub(crate) fn named(key: &str, modifiers: Modifiers) -> Keystroke {
     }
 }
 
-fn modifiers_changed(modifiers: Modifiers) -> PlatformInput {
+pub(crate) fn modifiers_changed(modifiers: Modifiers) -> PlatformInput {
     PlatformInput::ModifiersChanged(ModifiersChangedEvent {
         modifiers,
         ..Default::default()
