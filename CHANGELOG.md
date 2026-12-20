@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
+### Changed
+
+- Releases are published to crates.io by the release workflow (Trusted
+  Publishing). No changes to the library, the binary or the skill.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
@@ -17,5 +24,6 @@ adheres to [Semantic Versioning](https://semver.org/).
   `install`, `help`) and the `gpui-design` skill. Built on gpui 0.3 from
   crates.io and published there.
 
-[Unreleased]: https://github.com/cebor/gpui_remote/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/cebor/gpui_remote/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/cebor/gpui_remote/releases/tag/v0.1.1
 [0.1.0]: https://github.com/cebor/gpui_remote/releases/tag/v0.1.0
