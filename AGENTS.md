@@ -20,17 +20,21 @@ Two things live here:
 | `src/lib.rs` | public API: `Remote`, `is_headless`, `app_args`, `cli` |
 | `src/remote.rs` | `Remote` builder, argv dispatch (`ctl` / `--headless` / windowed) |
 | `src/args.rs` | host flags, `app_args` stripping |
-| `src/protocol.rs` | `Command`, request parser, `USAGE` table, option splitting |
+| `src/protocol.rs` | command catalogue (`COMMANDS`), `Command` by scope, request parser, option splitting |
+| `src/reply.rs` | `Reply`: the only writer and reader of `ok`/`err` |
 | `src/keys.rs` | key specs, key names and aliases, gpui keystrokes and key events |
 | `src/target.rs` | target grammar, inventory nodes from the AccessKit tree, filtering, node lines, match errors |
 | `src/geometry.rs` | point, size, rectangle in logical pixels |
 | `src/dispatcher.rs` | `CountingDispatcher`: background pool and activity tracking for `wait-idle` |
 | `src/platform.rs` | `RemotePlatform`: wraps gpui's Linux headless platform; displays, clipboard, appearance, desktop stubs |
 | `src/window.rs` | `RemoteWindow`: callbacks, frame pacing, input delivery, on-demand rendering, a11y tree |
-| `src/host.rs` | startup, request tasks, every command, recording, shutdown |
+| `src/host.rs` | startup, request tasks, dispatch and execution of commands, shutdown |
+| `src/interact.rs` | `Plan`: an interaction's events, pacing, held modifiers and reply, without a renderer |
+| `src/waits.rs` | when settle, `wait-idle`, `wait-for` and `wait-gone` answer |
+| `src/record.rs` | `Recorder`: `record`/`record-stop`, capture task, ffmpeg |
 | `src/channel.rs` | Unix socket transport, multi-line replies |
 | `src/client.rs` | `ctl` client: connect retry, batch mode, path resolution |
-| `src/image.rs` | PNG I/O, crop, zoom, annotation, pointer sprite, contact sheet |
+| `src/image.rs` | pixel limits, screenshot pipeline, PNG I/O, crop, zoom, annotation, pointer sprite, contact sheet |
 | `src/install.rs` | skill installer (embedded skill, agent CLI detection) |
 | `src/cli.rs`, `src/bin/gpui-remote.rs` | standalone binary |
 | `examples/demo/` | demo app exercising every protocol path (`input.rs`: text field, `clock.rs`: heartbeat) |
@@ -49,8 +53,8 @@ Two things live here:
   and replaces windows, displays, clipboard, credentials and appearance.
 - Executors run on `CountingDispatcher`: background runnables go to our own
   pool so their completion is visible; foreground runnables are forwarded and
-  counted by spawn location. Spawns in `host.rs`, `window.rs` and
-  `platform.rs` never count, so every gpui_remote spawn or timer lives there.
+  counted by spawn location. Spawns in gpui_remote's top-level sources
+  (`src/*.rs`) never count, so every gpui_remote spawn or timer lives there.
 - Callbacks into gpui (frame, input, resize, activation, close) run from
   foreground tasks, never inside an update.
 - Frames: gpui requests them through `frame_waker`/`schedule_frame`; the
