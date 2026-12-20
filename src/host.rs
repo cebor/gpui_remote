@@ -55,10 +55,6 @@ const QUIT_GRACE: Duration = Duration::from_secs(5);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long the exit may take before a watchdog ends the process anyway.
 const EXIT_WATCHDOG: Duration = Duration::from_secs(5);
-/// The longest side, in physical pixels, of a window and so of a screenshot.
-pub(crate) const MAX_PHYSICAL: u32 = 8192;
-/// The most pixels a zoomed screenshot may have.
-const MAX_ZOOMED_PIXELS: u64 = 64_000_000;
 /// Frame rate of `record`.
 const RECORD_FPS: u32 = 30;
 
@@ -197,32 +193,6 @@ fn answer(line: &str, requests: &async_channel::Sender<(Request, ReplyTx)>) -> R
             }
         }
     }
-}
-
-/// The frame size of a window of OS-logical `size` at `scale`.
-fn physical(size: Size, scale: f32) -> Size<u32> {
-    Size::new(
-        (size.width * scale).round().max(1.0) as u32,
-        (size.height * scale).round().max(1.0) as u32,
-    )
-}
-
-/// The error for a window whose frame would pass `MAX_PHYSICAL` on a side.
-fn too_large(size: Size, scale: f32) -> Option<String> {
-    let p = physical(size, scale);
-    (p.width > MAX_PHYSICAL || p.height > MAX_PHYSICAL).then(|| {
-        format!(
-            "too large: physical {}x{} exceeds {MAX_PHYSICAL}",
-            p.width, p.height
-        )
-    })
-}
-
-/// The error for a screenshot whose zoomed frame would pass `MAX_ZOOMED_PIXELS`.
-fn zoom_too_large(size: Size<u32>, zoom: u32) -> Option<String> {
-    let w = u64::from(size.width) * u64::from(zoom);
-    let h = u64::from(size.height) * u64::from(zoom);
-    (zoom > 1 && w * h > MAX_ZOOMED_PIXELS).then(|| format!("zoom too large: {w}x{h}"))
 }
 
 fn gpui_point(p: Point) -> gpui::Point<Pixels> {
@@ -740,7 +710,7 @@ impl Host {
                 };
                 let size = crate::window::clamp(gpui_size(size), min_size);
                 let size = Size::new(f32::from(size.width), f32::from(size.height));
-                if let Some(e) = too_large(size, scale) {
+                if let Some(e) = image::too_large(size, scale) {
                     return Reply::err(e);
                 }
                 window.state.borrow_mut().size = gpui_size(size);
@@ -749,7 +719,7 @@ impl Host {
                 Reply::ok_with(format!("{} {}", size.width, size.height))
             }
             W::Scale(scale) => {
-                if let Some(e) = too_large(window.logical_size(), scale) {
+                if let Some(e) = image::too_large(window.logical_size(), scale) {
                     return Reply::err(e);
                 }
                 window.state.borrow_mut().scale = scale;
@@ -1020,9 +990,9 @@ impl Host {
         }
         let frame = window.capture(cx);
         let nodes = if shot.annotate {
-            window.inventory(cx)
+            window.inventory(cx).unwrap_or_default()
         } else {
-            None
+            Vec::new()
         };
         if shot.no_pointer
             && let Some(position) = mouse
@@ -1033,43 +1003,10 @@ impl Host {
                 modifiers: self.held(),
             }));
         }
-        let Some(mut frame) = frame else {
+        let Some(frame) = frame else {
             return Reply::err("window closed");
         };
-        let mut lines = Vec::new();
-        if let Some(nodes) = &nodes {
-            let shown = target::filtered(nodes, false);
-            let mut boxes = Vec::new();
-            for (i, node) in shown.iter().enumerate() {
-                if let Some(visible) = node.visible {
-                    boxes.push((i + 1, visible, node.kind.color()));
-                    lines.push(target::node_line(i + 1, node));
-                }
-            }
-            image::annotate(&mut frame, &boxes, scale);
-        }
-        if let Some(rect) = shot.crop {
-            frame = match image::crop(&frame, rect, scale) {
-                Ok(frame) => frame,
-                Err(e) => return Reply::err(e),
-            };
-        }
-        if let Some(e) = zoom_too_large(frame.size, shot.zoom) {
-            return Reply::err(e);
-        }
-        let frame = image::zoom(&frame, shot.zoom);
-        if let Err(e) = image::write_png(&shot.path, &frame) {
-            return Reply::err(format!("{}: {e}", shot.path.display()));
-        }
-        Reply::ok_lines(
-            format!(
-                "{} {}x{} scale {scale}",
-                shot.path.display(),
-                frame.size.width,
-                frame.size.height
-            ),
-            lines,
-        )
+        image::screenshot(frame, scale, &shot, &nodes)
     }
 
     fn recording_of(&self, window: &Rc<WindowShared>) -> bool {
@@ -1311,27 +1248,6 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn too_large_checks_the_physical_size() {
-        assert_eq!(too_large(Size::new(8192.0, 1.0), 1.0), None);
-        assert_eq!(
-            too_large(Size::new(8193.0, 1.0), 1.0).as_deref(),
-            Some("too large: physical 8193x1 exceeds 8192")
-        );
-        assert_eq!(too_large(Size::new(4096.0, 4096.0), 2.0), None);
-        assert!(too_large(Size::new(4097.0, 10.0), 2.0).is_some());
-    }
-
-    #[test]
-    fn zoom_too_large_checks_the_zoomed_pixels() {
-        assert_eq!(zoom_too_large(Size::new(1100, 720), 8), None);
-        assert_eq!(
-            zoom_too_large(Size::new(2200, 1440), 8).as_deref(),
-            Some("zoom too large: 17600x11520")
-        );
-        assert_eq!(zoom_too_large(Size::new(8192, 8192), 1), None);
-    }
 
     #[test]
     fn releasing_keeps_the_other_modifiers() {

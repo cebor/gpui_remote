@@ -5,7 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 use crate::geometry::Size;
-use crate::host::MAX_PHYSICAL;
+use crate::image::MAX_PHYSICAL;
 use crate::protocol::{Appearance, parse_appearance, parse_extent, parse_scale};
 
 /// Flags that take a value.
