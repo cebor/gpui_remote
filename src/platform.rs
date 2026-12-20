@@ -27,8 +27,6 @@ use crate::dispatcher::Activity;
 use crate::protocol::Appearance;
 use crate::window::{RemoteWindow, WindowShared, set_active};
 
-pub(crate) const FILE: &str = file!();
-
 /// What the platform, the windows and the host share.
 pub(crate) struct HostShared {
     pub(crate) state: RefCell<HostState>,

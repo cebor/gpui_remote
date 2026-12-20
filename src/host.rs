@@ -35,8 +35,6 @@ use crate::reply::Reply;
 use crate::target::{self, Node, Target};
 use crate::window::WindowShared;
 
-pub(crate) const FILE: &str = file!();
-
 /// How long an input command waits for the app to go quiet before it
 /// replies, so the next command cannot overtake what the input started.
 const SETTLE: Duration = Duration::from_millis(10);

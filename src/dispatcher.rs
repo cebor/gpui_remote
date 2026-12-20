@@ -5,9 +5,12 @@
 //! Timers are not activity: `dispatch_after` goes straight to the platform,
 //! and a task woken by a timer counts only through the runnable it then
 //! dispatches, which a heartbeat filter can rule out by its spawn location.
+//! Spawns from gpui_remote's own top-level sources (`src/*.rs`) are the
+//! host's bookkeeping and never count.
 
 use std::collections::{HashMap, VecDeque};
 use std::panic::Location;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,14 +24,10 @@ pub(crate) type Heartbeat = Box<dyn Fn(&'static Location<'static>) -> bool + Sen
 /// task that runs longer, or never ends, stops counting.
 const TASK_BUSY_MAX: Duration = Duration::from_secs(5);
 
-/// The files whose spawns are the host's own bookkeeping, never activity.
-/// Every spawn and timer of gpui_remote lives in one of them.
-fn own_files() -> [&'static str; 3] {
-    [
-        crate::host::FILE,
-        crate::window::FILE,
-        crate::platform::FILE,
-    ]
+/// Whether `file` is one of gpui_remote's top-level sources (`src/*.rs`),
+/// whose spawns are the host's bookkeeping, never activity.
+fn own_file(file: &str) -> bool {
+    Path::new(file).parent() == Path::new(file!()).parent()
 }
 
 /// When the app last did something, and which background tasks run.
@@ -51,7 +50,7 @@ impl Activity {
 
     /// Whether work spawned at `at` counts as activity.
     fn counts(&self, at: &'static Location<'static>) -> bool {
-        !((self.heartbeat)(at) || own_files().contains(&at.file()))
+        !((self.heartbeat)(at) || own_file(at.file()))
     }
 
     pub(crate) fn touch(&self) {
@@ -232,10 +231,16 @@ mod tests {
     }
 
     #[test]
-    fn heartbeats_and_own_files_are_not_activity() {
-        let activity = Activity::new(Box::new(|at| at.file().ends_with("clock.rs")));
-        assert!(activity.counts(Location::caller()));
-        let own = own_files();
-        assert!(own.iter().all(|f| f.ends_with(".rs")));
+    fn own_files_are_the_top_level_sources() {
+        assert!(own_file(file!()));
+        let src = Path::new(file!()).parent().unwrap();
+        assert!(own_file(src.join("record.rs").to_str().unwrap()));
+        assert!(!own_file(src.join("bin/gpui-remote.rs").to_str().unwrap()));
+        assert!(!own_file("examples/demo/main.rs"));
+        assert!(!own_file(
+            "/home/u/.cargo/registry/src/i/gpui-0.3.0/src/window.rs"
+        ));
+        let activity = Activity::new(Box::new(|_| false));
+        assert!(!activity.counts(Location::caller()));
     }
 }

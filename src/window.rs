@@ -27,8 +27,6 @@ use crate::image::Frame;
 use crate::platform::{HostShared, RemoteDisplay};
 use crate::target::{self, Node};
 
-pub(crate) const FILE: &str = file!();
-
 /// The shortest time between two frames, as a 60 Hz display paces them.
 pub(crate) const FRAME: Duration = Duration::from_millis(16);
 
