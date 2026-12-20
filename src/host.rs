@@ -26,29 +26,16 @@ use smallvec::smallvec;
 use crate::args::HostArgs;
 use crate::channel::{self, Inflight};
 use crate::dispatcher::{Activity, CountingDispatcher, Heartbeat};
-use crate::geometry::{Point, Rect, Size};
+use crate::geometry::{Point, Size};
 use crate::image::{self, Frame};
 use crate::keys::{key_down_events, key_events, key_up_events};
 use crate::platform::{HostShared, HostState, RemotePlatform};
 use crate::protocol::{self, Command, Interaction, ProcessCommand, Request, Shot, WindowCommand};
 use crate::reply::Reply;
-use crate::target::{self, Node, Target};
+use crate::target::{self, Target};
+use crate::waits::{self, Seen};
 use crate::window::WindowShared;
 
-/// How long an input command waits for the app to go quiet before it
-/// replies, so the next command cannot overtake what the input started.
-const SETTLE: Duration = Duration::from_millis(10);
-/// The most an input command waits for that quiet.
-const SETTLE_MAX: Duration = Duration::from_millis(250);
-/// How often `settle` looks.
-const SETTLE_POLL: Duration = Duration::from_millis(5);
-/// How long only frames may keep `wait-idle` busy before it answers
-/// `ok animating`.
-const ANIMATING_AFTER: Duration = Duration::from_secs(1);
-/// How often `wait-idle` looks.
-const IDLE_POLL: Duration = Duration::from_millis(10);
-/// How often `wait-for` and `wait-gone` look at the interface.
-const TARGET_POLL: Duration = Duration::from_millis(50);
 /// How long `quit` lets an app that handles close requests itself take.
 const QUIT_GRACE: Duration = Duration::from_secs(5);
 /// How long the exit waits for connections to write their last reply.
@@ -221,29 +208,6 @@ fn modifiers_changed(modifiers: Modifiers) -> PlatformInput {
     })
 }
 
-/// What a target waiter answers when its window closes: whatever it waited
-/// to vanish is gone, whatever it waited for never comes.
-fn window_closed(appear: bool) -> Reply {
-    if appear {
-        Reply::err("window closed")
-    } else {
-        Reply::ok()
-    }
-}
-
-/// The reply a target waiter gives now, or `None` while it keeps waiting.
-fn target_state(nodes: &[Node], target: &Target, appear: bool) -> Option<Reply> {
-    let first: Option<Rect> = nodes
-        .iter()
-        .filter(|n| target.matches(n))
-        .find_map(|n| n.visible);
-    match (appear, first) {
-        (true, Some(visible)) => Some(Reply::ok_with(target::rect_words(visible))),
-        (false, None) => Some(Reply::ok()),
-        _ => None,
-    }
-}
-
 fn app_name() -> String {
     std::env::args_os()
         .next()
@@ -329,21 +293,22 @@ impl Host {
             .ok_or_else(|| format!("no window {n} (open: 1..{}, see windows)", windows.len()))
     }
 
-    /// Waits until the app has been quiet for `SETTLE` and no frame is
-    /// pending, at most `SETTLE_MAX`.
+    /// What the idle waits read now.
+    fn seen(&self) -> Seen {
+        let now = Instant::now();
+        Seen {
+            now,
+            last: self.shared.activity.last(),
+            busy: self.shared.activity.busy(now),
+            frame_pending: self.frame_pending_any(),
+        }
+    }
+
+    /// Waits until the app has settled after an input (`waits::settled`).
     async fn settle(&self) {
         let start = Instant::now();
-        loop {
-            let now = Instant::now();
-            if now >= start + SETTLE_MAX {
-                return;
-            }
-            let quiet =
-                now.saturating_duration_since(self.shared.activity.last().max(start)) >= SETTLE;
-            if quiet && !self.frame_pending_any() {
-                return;
-            }
-            self.sleep(SETTLE_POLL).await;
+        while !waits::settled(start, self.seen()) {
+            self.sleep(waits::SETTLE_POLL).await;
         }
     }
 
@@ -482,26 +447,14 @@ impl Host {
         ))
     }
 
-    /// `ok idle` once nothing but heartbeats happened for the quiet time, no
-    /// frame is pending and no background task runs; `ok animating` when
-    /// only frames kept it busy for another second; `err timeout` once the
-    /// timeout has passed on top of the quiet time.
+    /// Looks until `waits::idle` answers.
     async fn wait_idle(&self, quiet: Duration, timeout: Duration) -> Reply {
         let since = Instant::now();
         loop {
-            let now = Instant::now();
-            let quiet_at = self.shared.activity.last().max(since) + quiet;
-            let busy = self.shared.activity.busy(now);
-            if now >= quiet_at && !self.frame_pending_any() && !busy {
-                return Reply::ok_with("idle");
+            if let Some(reply) = waits::idle(since, quiet, timeout, self.seen()) {
+                return reply;
             }
-            if now >= quiet_at + ANIMATING_AFTER && !busy {
-                return Reply::ok_with("animating");
-            }
-            if now >= since + quiet + timeout {
-                return Reply::err("timeout");
-            }
-            self.sleep(IDLE_POLL).await;
+            self.sleep(waits::IDLE_POLL).await;
         }
     }
 
@@ -937,15 +890,15 @@ impl Host {
         let deadline = Instant::now() + timeout;
         loop {
             let Some(nodes) = window.inventory(cx) else {
-                return window_closed(appear);
+                return waits::window_closed(appear);
             };
-            if let Some(answer) = target_state(&nodes, &target, appear) {
+            if let Some(answer) = waits::target_state(&nodes, &target, appear) {
                 return answer;
             }
             if Instant::now() >= deadline {
                 return Reply::err("timeout");
             }
-            self.sleep(TARGET_POLL).await;
+            self.sleep(waits::TARGET_POLL).await;
         }
     }
 

@@ -421,27 +421,29 @@ pub(crate) fn not_found(nodes: &[Node], target: &Target) -> String {
     message
 }
 
+/// A visible, unfocused node with layout bounds `rect` (x, y, w, h).
+#[cfg(test)]
+pub(crate) fn test_node(
+    kind: Kind,
+    id: Option<&'static str>,
+    rect: (f32, f32, f32, f32),
+    text: Option<&str>,
+) -> Node {
+    let bounds = Rect::new(Point::new(rect.0, rect.1), Size::new(rect.2, rect.3));
+    Node {
+        kind,
+        id: id.map(str::to_owned),
+        bounds,
+        visible: Some(bounds),
+        text: text.map(str::to_owned),
+        focused: false,
+        scroll: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn node(
-        kind: Kind,
-        id: Option<&'static str>,
-        rect: (f32, f32, f32, f32),
-        text: Option<&str>,
-    ) -> Node {
-        let bounds = Rect::new(Point::new(rect.0, rect.1), Size::new(rect.2, rect.3));
-        Node {
-            kind,
-            id: id.map(str::to_owned),
-            bounds,
-            visible: Some(bounds),
-            text: text.map(str::to_owned),
-            focused: false,
-            scroll: None,
-        }
-    }
 
     #[test]
     fn target_grammar() {
@@ -474,7 +476,7 @@ mod tests {
 
     #[test]
     fn id_target_matches_custom_ids_only() {
-        let n = node(
+        let n = test_node(
             Kind::Container,
             Some("settings"),
             (0.0, 0.0, 10.0, 10.0),
@@ -488,9 +490,9 @@ mod tests {
     #[test]
     fn pick_reports_ambiguity_nth_and_visibility() {
         let mut nodes = vec![
-            node(Kind::Text, None, (0.0, 0.0, 40.0, 20.0), Some("Save")),
-            node(Kind::Text, None, (0.0, 30.0, 40.0, 20.0), Some("Save")),
-            node(Kind::Text, None, (0.0, 900.0, 40.0, 20.0), Some("Row 60")),
+            test_node(Kind::Text, None, (0.0, 0.0, 40.0, 20.0), Some("Save")),
+            test_node(Kind::Text, None, (0.0, 30.0, 40.0, 20.0), Some("Save")),
+            test_node(Kind::Text, None, (0.0, 900.0, 40.0, 20.0), Some("Row 60")),
         ];
         nodes[2].visible = None;
         let save = Target::parse("Save");
@@ -515,17 +517,22 @@ mod tests {
 
     #[test]
     fn not_found_names_text_targets_unambiguously() {
-        let nodes = vec![node(Kind::Text, None, (0.0, 0.0, 40.0, 20.0), Some("x"))];
+        let nodes = vec![test_node(
+            Kind::Text,
+            None,
+            (0.0, 0.0, 40.0, 20.0),
+            Some("x"),
+        )];
         assert!(not_found(&nodes, &Target::Text("#x".into())).starts_with("not found: =#x"),);
     }
 
     #[test]
     fn pick_ignores_hidden_matches_without_nth() {
         let mut nodes = vec![
-            node(Kind::Text, None, (0.0, 900.0, 40.0, 20.0), Some("Item")),
-            node(Kind::Text, None, (0.0, 30.0, 40.0, 20.0), Some("Item")),
-            node(Kind::Text, None, (0.0, 120.0, 40.0, 20.0), Some("Gone")),
-            node(Kind::Text, None, (0.0, 150.0, 40.0, 20.0), Some("Gone")),
+            test_node(Kind::Text, None, (0.0, 900.0, 40.0, 20.0), Some("Item")),
+            test_node(Kind::Text, None, (0.0, 30.0, 40.0, 20.0), Some("Item")),
+            test_node(Kind::Text, None, (0.0, 120.0, 40.0, 20.0), Some("Gone")),
+            test_node(Kind::Text, None, (0.0, 150.0, 40.0, 20.0), Some("Gone")),
         ];
         nodes[0].visible = None;
         nodes[2].visible = None;
@@ -616,11 +623,11 @@ mod tests {
     #[test]
     fn filter_drops_anonymous_containers_with_content() {
         let nodes = vec![
-            node(Kind::Container, None, (0.0, 0.0, 100.0, 100.0), None),
-            node(Kind::Text, None, (10.0, 10.0, 20.0, 10.0), Some("Save")),
+            test_node(Kind::Container, None, (0.0, 0.0, 100.0, 100.0), None),
+            test_node(Kind::Text, None, (10.0, 10.0, 20.0, 10.0), Some("Save")),
             // An icon-only button: nothing inside, so it stays.
-            node(Kind::Container, None, (50.0, 50.0, 16.0, 16.0), None),
-            node(
+            test_node(Kind::Container, None, (50.0, 50.0, 16.0, 16.0), None),
+            test_node(
                 Kind::Container,
                 Some("settings"),
                 (0.0, 0.0, 100.0, 100.0),
@@ -644,7 +651,7 @@ mod tests {
 
     #[test]
     fn node_line_format_and_escaping() {
-        let mut n = node(
+        let mut n = test_node(
             Kind::Input,
             Some("name"),
             (10.0, 20.0, 100.0, 30.0),
