@@ -31,6 +31,7 @@ use crate::image::{self, Frame};
 use crate::keys::{key_down_events, key_events, key_up_events};
 use crate::platform::{HostShared, HostState, RemotePlatform};
 use crate::protocol::{self, Command, Request, Shot};
+use crate::reply::Reply;
 use crate::target::{self, Node, Target};
 use crate::window::WindowShared;
 
@@ -79,13 +80,13 @@ pub(crate) struct Hooks {
     pub(crate) commands: Vec<Custom>,
 }
 
-type Reply = mpsc::Sender<String>;
+type ReplyTx = mpsc::Sender<Reply>;
 
 /// The replies not sent yet; `quit`'s wait for the exit.
 #[derive(Default)]
 struct Pending {
     next_id: u64,
-    map: HashMap<u64, Reply>,
+    map: HashMap<u64, ReplyTx>,
     quit: Vec<u64>,
 }
 
@@ -98,7 +99,7 @@ struct Host {
     recordings: Cell<u64>,
     quit_deadline: Cell<Option<Instant>>,
     forced: Cell<bool>,
-    requests: async_channel::Receiver<(Request, Reply)>,
+    requests: async_channel::Receiver<(Request, ReplyTx)>,
 }
 
 /// Runs the app headless until it quits, then ends the process.
@@ -129,7 +130,7 @@ pub(crate) fn run(
             std::process::exit(1);
         }
     };
-    let (requests_tx, requests) = async_channel::unbounded::<(Request, Reply)>();
+    let (requests_tx, requests) = async_channel::unbounded::<(Request, ReplyTx)>();
     let inflight = Arc::new(Inflight::default());
     let answer: channel::Answer = Arc::new(move |line: &str| answer(line, &requests_tx));
     listener.spawn(answer, inflight.clone());
@@ -186,15 +187,15 @@ pub(crate) fn run(
 }
 
 /// Has the host answer one command line; blocks until it has.
-fn answer(line: &str, requests: &async_channel::Sender<(Request, Reply)>) -> String {
+fn answer(line: &str, requests: &async_channel::Sender<(Request, ReplyTx)>) -> Reply {
     match Request::parse(line) {
-        Err(e) => format!("err {e}"),
+        Err(e) => Reply::err(e),
         Ok(request) => {
             let (reply_tx, reply_rx) = mpsc::channel();
             if requests.send_blocking((request, reply_tx)).is_err() {
-                "err exiting".to_owned()
+                Reply::err("exiting")
             } else {
-                reply_rx.recv().unwrap_or_else(|_| "err exiting".to_owned())
+                reply_rx.recv().unwrap_or_else(|_| Reply::err("exiting"))
             }
         }
     }
@@ -213,7 +214,7 @@ fn too_large(size: Size, scale: f32) -> Option<String> {
     let p = physical(size, scale);
     (p.width > MAX_PHYSICAL || p.height > MAX_PHYSICAL).then(|| {
         format!(
-            "err too large: physical {}x{} exceeds {MAX_PHYSICAL}",
+            "too large: physical {}x{} exceeds {MAX_PHYSICAL}",
             p.width, p.height
         )
     })
@@ -223,7 +224,7 @@ fn too_large(size: Size, scale: f32) -> Option<String> {
 fn zoom_too_large(size: Size<u32>, zoom: u32) -> Option<String> {
     let w = u64::from(size.width) * u64::from(zoom);
     let h = u64::from(size.height) * u64::from(zoom);
-    (zoom > 1 && w * h > MAX_ZOOMED_PIXELS).then(|| format!("err zoom too large: {w}x{h}"))
+    (zoom > 1 && w * h > MAX_ZOOMED_PIXELS).then(|| format!("zoom too large: {w}x{h}"))
 }
 
 fn gpui_point(p: Point) -> gpui::Point<Pixels> {
@@ -266,19 +267,23 @@ fn modifiers_changed(modifiers: Modifiers) -> PlatformInput {
 
 /// What a target waiter answers when its window closes: whatever it waited
 /// to vanish is gone, whatever it waited for never comes.
-fn window_closed(appear: bool) -> &'static str {
-    if appear { "err window closed" } else { "ok" }
+fn window_closed(appear: bool) -> Reply {
+    if appear {
+        Reply::err("window closed")
+    } else {
+        Reply::ok()
+    }
 }
 
 /// The reply a target waiter gives now, or `None` while it keeps waiting.
-fn target_state(nodes: &[Node], target: &Target, appear: bool) -> Option<String> {
+fn target_state(nodes: &[Node], target: &Target, appear: bool) -> Option<Reply> {
     let first: Option<Rect> = nodes
         .iter()
         .filter(|n| target.matches(n))
         .find_map(|n| n.visible);
     match (appear, first) {
-        (true, Some(visible)) => Some(format!("ok {}", target::rect_words(visible))),
-        (false, None) => Some("ok".to_owned()),
+        (true, Some(visible)) => Some(Reply::ok_with(target::rect_words(visible))),
+        (false, None) => Some(Reply::ok()),
         _ => None,
     }
 }
@@ -295,7 +300,7 @@ fn app_name() -> String {
 }
 
 impl Host {
-    fn register(&self, reply: Reply) -> u64 {
+    fn register(&self, reply: ReplyTx) -> u64 {
         let mut pending = self.pending.borrow_mut();
         let id = pending.next_id;
         pending.next_id += 1;
@@ -303,7 +308,7 @@ impl Host {
         id
     }
 
-    fn reply(&self, id: u64, answer: String) {
+    fn reply(&self, id: u64, answer: Reply) {
         if let Some(reply) = self.pending.borrow_mut().map.remove(&id) {
             let _ = reply.send(answer);
         }
@@ -312,25 +317,29 @@ impl Host {
     /// Answers everything still waiting once the app has quit.
     fn close(&self) {
         self.requests.close();
-        let bye = if self.forced.get() { "ok forced" } else { "ok" };
+        let bye = if self.forced.get() {
+            Reply::ok_with("forced")
+        } else {
+            Reply::ok()
+        };
         let mut pending = std::mem::take(&mut *self.pending.borrow_mut());
         for id in pending.quit.drain(..) {
             if let Some(reply) = pending.map.remove(&id) {
-                let _ = reply.send(bye.to_owned());
+                let _ = reply.send(bye.clone());
             }
         }
         for (_, reply) in pending.map.drain() {
-            let _ = reply.send("err exiting".to_owned());
+            let _ = reply.send(Reply::err("exiting"));
         }
         while let Ok((_, reply)) = self.requests.try_recv() {
-            let _ = reply.send("err exiting".to_owned());
+            let _ = reply.send(Reply::err("exiting"));
         }
         if let Some(recording) = self.recording.borrow_mut().take() {
             let path = recording.path.clone();
             eprintln!(
                 "[remote] recording {}: {}",
                 path.display(),
-                recording.finish()
+                recording.finish().text()
             );
         }
     }
@@ -390,7 +399,7 @@ impl Host {
         request: Request,
         id: u64,
         cx: &mut AsyncApp,
-    ) -> Option<String> {
+    ) -> Option<Reply> {
         let Request { window, command } = request;
         // Commands about the process, not a window, ignore the selector.
         let answer = match command {
@@ -400,7 +409,7 @@ impl Host {
             Command::WaitIdle { quiet, timeout } => self.wait_idle(quiet, timeout).await,
             Command::RecordStop => match self.recording.borrow_mut().take() {
                 Some(recording) => recording.finish(),
-                None => "err not recording".to_owned(),
+                None => Reply::err("not recording"),
             },
             Command::Appearance(appearance) => {
                 self.shared.state.borrow_mut().appearance = appearance;
@@ -408,7 +417,7 @@ impl Host {
                     window.fire_appearance_changed();
                 }
                 self.settle().await;
-                "ok".to_owned()
+                Reply::ok()
             }
             Command::Clip => {
                 let text = self
@@ -419,14 +428,14 @@ impl Host {
                     .as_ref()
                     .and_then(|item| item.text());
                 match text {
-                    Some(text) if !text.is_empty() => format!("ok {text}"),
-                    _ => "ok".to_owned(),
+                    Some(text) if !text.is_empty() => Reply::ok_with(text),
+                    _ => Reply::ok(),
                 }
             }
             Command::ClipSet(text) => {
                 self.shared.state.borrow_mut().clipboard =
                     Some(gpui::ClipboardItem::new_string(text));
-                "ok".to_owned()
+                Reply::ok()
             }
             Command::Quit => {
                 self.pending.borrow_mut().quit.push(id);
@@ -436,49 +445,51 @@ impl Host {
             Command::Custom { name, args } => self.custom(&name, &args, cx).await,
             command => match self.resolve(window) {
                 Ok(window) => self.window_command(&window, command, cx).await,
-                Err(e) => format!("err {e}"),
+                Err(e) => Reply::err(e),
             },
         };
         Some(answer)
     }
 
-    fn help(&self) -> String {
-        let mut lines = vec!["ok".to_owned()];
-        lines.extend(protocol::help_lines());
+    fn help(&self) -> Reply {
+        let mut lines: Vec<String> = protocol::help_lines().collect();
         lines.extend(protocol::help_footer());
         lines.extend(
             self.commands
                 .iter()
                 .map(|c| format!("custom: {} - {}", c.name, c.summary)),
         );
-        lines.join("\n")
+        Reply::ok_lines("", lines)
     }
 
     /// `ok N`, then `INDEX WxH scale S title="TITLE"` for each open window.
-    fn list_windows(&self) -> String {
-        let windows = self.windows();
-        let mut out = format!("ok {}", windows.len());
-        for (i, window) in windows.iter().enumerate() {
-            let size = window.logical_size();
-            let state = window.state.borrow();
-            out.push_str(&format!(
-                "\n{} {}x{} scale {} title=\"{}\"",
-                i + 1,
-                size.width,
-                size.height,
-                state.scale,
-                target::escape_full(&state.title)
-            ));
-        }
-        out
+    fn list_windows(&self) -> Reply {
+        let lines = self
+            .windows()
+            .iter()
+            .enumerate()
+            .map(|(i, window)| {
+                let size = window.logical_size();
+                let state = window.state.borrow();
+                format!(
+                    "{} {}x{} scale {} title=\"{}\"",
+                    i + 1,
+                    size.width,
+                    size.height,
+                    state.scale,
+                    target::escape_full(&state.title)
+                )
+            })
+            .collect();
+        Reply::list(lines)
     }
 
-    fn info(&self, window: Option<usize>) -> String {
+    fn info(&self, window: Option<usize>) -> Reply {
         let window = match self.resolve(window) {
             Ok(window) => Some(window),
             // An app may have no window yet.
             Err(_) if window.is_none() => None,
-            Err(e) => return format!("err {e}"),
+            Err(e) => return Reply::err(e),
         };
         let size = window.map_or_else(String::new, |window| {
             let size = window.logical_size();
@@ -490,33 +501,33 @@ impl Host {
             )
         });
         let state = self.shared.state.borrow();
-        format!(
-            "ok pid {} app {}{size} appearance {} backend wgpu windows {}",
+        Reply::ok_with(format!(
+            "pid {} app {}{size} appearance {} backend wgpu windows {}",
             std::process::id(),
             app_name(),
             state.appearance.name(),
             state.windows.len()
-        )
+        ))
     }
 
     /// `ok idle` once nothing but heartbeats happened for the quiet time, no
     /// frame is pending and no background task runs; `ok animating` when
     /// only frames kept it busy for another second; `err timeout` once the
     /// timeout has passed on top of the quiet time.
-    async fn wait_idle(&self, quiet: Duration, timeout: Duration) -> String {
+    async fn wait_idle(&self, quiet: Duration, timeout: Duration) -> Reply {
         let since = Instant::now();
         loop {
             let now = Instant::now();
             let quiet_at = self.shared.activity.last().max(since) + quiet;
             let busy = self.shared.activity.busy(now);
             if now >= quiet_at && !self.frame_pending_any() && !busy {
-                return "ok idle".to_owned();
+                return Reply::ok_with("idle");
             }
             if now >= quiet_at + ANIMATING_AFTER && !busy {
-                return "ok animating".to_owned();
+                return Reply::ok_with("animating");
             }
             if now >= since + quiet + timeout {
-                return "err timeout".to_owned();
+                return Reply::err("timeout");
             }
             self.sleep(IDLE_POLL).await;
         }
@@ -547,23 +558,23 @@ impl Host {
     }
 
     /// Runs a registered command against the app.
-    async fn custom(&self, name: &str, args: &str, cx: &mut AsyncApp) -> String {
+    async fn custom(&self, name: &str, args: &str, cx: &mut AsyncApp) -> Reply {
         let Some(command) = self.commands.iter().find(|c| c.name == name) else {
-            return format!("err unknown command \"{name}\" (see help)");
+            return Reply::err(format!("unknown command \"{name}\" (see help)"));
         };
         match cx.update(|cx| (command.run)(args, cx)) {
-            Err(e) => format!("err {name}: {e}"),
+            Err(e) => Reply::err(format!("{name}: {e}")),
             Ok(()) => {
                 self.shared.activity.touch();
                 self.settle().await;
-                "ok".to_owned()
+                Reply::ok()
             }
         }
     }
 
     /// Delivers events one at a time, letting the app settle after each, the
     /// way a hand moves a mouse.
-    async fn input(&self, window: &WindowShared, events: Vec<PlatformInput>) -> String {
+    async fn input(&self, window: &WindowShared, events: Vec<PlatformInput>) -> Reply {
         for event in events {
             if window.state.borrow().closed {
                 break;
@@ -571,7 +582,7 @@ impl Host {
             window.dispatch(event);
             self.settle().await;
         }
-        "ok".to_owned()
+        Reply::ok()
     }
 
     fn mouse(&self, window: &WindowShared) -> gpui::Point<Pixels> {
@@ -623,7 +634,7 @@ impl Host {
         at: Point,
         button: MouseButton,
         modifiers: Modifiers,
-    ) -> String {
+    ) -> Reply {
         let held = self.held();
         let with = held | modifiers;
         let at = gpui_point(at);
@@ -681,16 +692,16 @@ impl Host {
         window: &Rc<WindowShared>,
         command: Command,
         cx: &mut AsyncApp,
-    ) -> String {
+    ) -> Reply {
         match command {
             Command::Size => {
                 let size = window.logical_size();
-                format!(
-                    "ok {} {} {}",
+                Reply::ok_with(format!(
+                    "{} {} {}",
                     size.width,
                     size.height,
                     window.state.borrow().scale
-                )
+                ))
             }
             Command::Move { to, over } if over.is_zero() => {
                 let event = self.moved(window, to);
@@ -710,7 +721,7 @@ impl Host {
                 )
                 .await;
                 self.settle().await;
-                "ok".to_owned()
+                Reply::ok()
             }
             Command::Down(button) => {
                 let event = self.pressed(self.mouse(window), button, self.held(), 1);
@@ -794,7 +805,7 @@ impl Host {
             }
             Command::Tap { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
                 match target::pick(&nodes, &target, nth) {
                     Ok(node) => {
@@ -807,37 +818,37 @@ impl Host {
                                 Modifiers::none(),
                             )
                             .await;
-                        format!("ok {x} {y}")
+                        Reply::ok_with(format!("{x} {y}"))
                     }
-                    Err(e) => format!("err {e}"),
+                    Err(e) => Reply::err(e),
                 }
             }
             Command::Hover { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
                 match target::pick(&nodes, &target, nth) {
                     Ok(node) => {
                         let (x, y) = target::centre(node.rect());
                         let event = self.moved(window, Point::new(x, y));
                         let _ = self.input(window, vec![event]).await;
-                        format!("ok {x} {y}")
+                        Reply::ok_with(format!("{x} {y}"))
                     }
-                    Err(e) => format!("err {e}"),
+                    Err(e) => Reply::err(e),
                 }
             }
             Command::Find { target, nth } => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
                 match target::pick(&nodes, &target, nth) {
-                    Ok(node) => format!("ok {}", target::rect_words(node.rect())),
-                    Err(e) => format!("err {e}"),
+                    Ok(node) => Reply::ok_with(target::rect_words(node.rect())),
+                    Err(e) => Reply::err(e),
                 }
             }
             Command::FindAll(target) => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
                 let lines: Vec<String> = nodes
                     .iter()
@@ -852,34 +863,36 @@ impl Host {
                     })
                     .collect();
                 if lines.is_empty() {
-                    format!("err {}", target::not_found(&nodes, &target))
+                    Reply::err(target::not_found(&nodes, &target))
                 } else {
-                    format!("ok {}\n{}", lines.len(), lines.join("\n"))
+                    Reply::list(lines)
                 }
             }
             Command::Focused => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
                 match nodes.iter().find(|n| n.focused) {
                     Some(node) => match node.visible {
-                        Some(visible) => format!("ok {}", target::rect_words(visible)),
-                        None => format!("err not visible: {}", target::rect_words(node.bounds)),
+                        Some(visible) => Reply::ok_with(target::rect_words(visible)),
+                        None => Reply::err(format!(
+                            "not visible: {}",
+                            target::rect_words(node.bounds)
+                        )),
                     },
-                    None => "err none".to_owned(),
+                    None => Reply::err("none"),
                 }
             }
             Command::Tree { all } => {
                 let Some(nodes) = window.inventory(cx) else {
-                    return "err window closed".to_owned();
+                    return Reply::err("window closed");
                 };
-                let shown = target::filtered(&nodes, all);
-                let mut out = format!("ok {}", shown.len());
-                for (i, node) in shown.iter().enumerate() {
-                    out.push('\n');
-                    out.push_str(&target::node_line(i + 1, node));
-                }
-                out
+                let lines = target::filtered(&nodes, all)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, node)| target::node_line(i + 1, node))
+                    .collect();
+                Reply::list(lines)
             }
             Command::WaitFor { target, timeout } => {
                 self.wait_target(window, target, true, timeout, cx).await
@@ -891,7 +904,7 @@ impl Host {
             Command::Record(path) => self.record(window, path, cx),
             // A video has one frame size.
             Command::Resize(_) | Command::Scale(_) if self.recording_of(window) => {
-                "err stop the recording first".to_owned()
+                Reply::err("stop the recording first")
             }
             Command::Resize(size) => {
                 let (min_size, scale) = {
@@ -901,21 +914,21 @@ impl Host {
                 let size = crate::window::clamp(gpui_size(size), min_size);
                 let size = Size::new(f32::from(size.width), f32::from(size.height));
                 if let Some(e) = too_large(size, scale) {
-                    return e;
+                    return Reply::err(e);
                 }
                 window.state.borrow_mut().size = gpui_size(size);
                 window.fire_resize();
                 self.settle().await;
-                format!("ok {} {}", size.width, size.height)
+                Reply::ok_with(format!("{} {}", size.width, size.height))
             }
             Command::Scale(scale) => {
                 if let Some(e) = too_large(window.logical_size(), scale) {
-                    return e;
+                    return Reply::err(e);
                 }
                 window.state.borrow_mut().scale = scale;
                 window.fire_resize();
                 self.settle().await;
-                "ok".to_owned()
+                Reply::ok()
             }
             Command::Drop(path) => {
                 let position = window.state.borrow().mouse.unwrap_or_else(|| {
@@ -959,24 +972,24 @@ impl Host {
         appear: bool,
         timeout: Duration,
         cx: &mut AsyncApp,
-    ) -> String {
+    ) -> Reply {
         let deadline = Instant::now() + timeout;
         loop {
             let Some(nodes) = window.inventory(cx) else {
-                return window_closed(appear).to_owned();
+                return window_closed(appear);
             };
             if let Some(answer) = target_state(&nodes, &target, appear) {
                 return answer;
             }
             if Instant::now() >= deadline {
-                return "err timeout".to_owned();
+                return Reply::err("timeout");
             }
             self.sleep(TARGET_POLL).await;
         }
     }
 
     /// Render, annotate, crop, zoom, write.
-    async fn screenshot(&self, window: &WindowShared, shot: Shot, cx: &mut AsyncApp) -> String {
+    async fn screenshot(&self, window: &WindowShared, shot: Shot, cx: &mut AsyncApp) -> Reply {
         let scale = window.state.borrow().scale;
         let mouse = window.state.borrow().mouse;
         if shot.no_pointer
@@ -1004,7 +1017,7 @@ impl Host {
             }));
         }
         let Some(mut frame) = frame else {
-            return "err window closed".to_owned();
+            return Reply::err("window closed");
         };
         let mut lines = Vec::new();
         if let Some(nodes) = &nodes {
@@ -1021,27 +1034,25 @@ impl Host {
         if let Some(rect) = shot.crop {
             frame = match image::crop(&frame, rect, scale) {
                 Ok(frame) => frame,
-                Err(e) => return format!("err {e}"),
+                Err(e) => return Reply::err(e),
             };
         }
         if let Some(e) = zoom_too_large(frame.size, shot.zoom) {
-            return e;
+            return Reply::err(e);
         }
         let frame = image::zoom(&frame, shot.zoom);
         if let Err(e) = image::write_png(&shot.path, &frame) {
-            return format!("err {}: {e}", shot.path.display());
+            return Reply::err(format!("{}: {e}", shot.path.display()));
         }
-        let mut out = format!(
-            "ok {} {}x{} scale {scale}",
-            shot.path.display(),
-            frame.size.width,
-            frame.size.height
-        );
-        for line in lines {
-            out.push('\n');
-            out.push_str(&line);
-        }
-        out
+        Reply::ok_lines(
+            format!(
+                "{} {}x{} scale {scale}",
+                shot.path.display(),
+                frame.size.width,
+                frame.size.height
+            ),
+            lines,
+        )
     }
 
     fn recording_of(&self, window: &Rc<WindowShared>) -> bool {
@@ -1058,16 +1069,16 @@ impl Host {
         window: &Rc<WindowShared>,
         path: PathBuf,
         cx: &mut AsyncApp,
-    ) -> String {
+    ) -> Reply {
         if let Some(recording) = &*self.recording.borrow() {
-            return format!("err already recording {}", recording.path.display());
+            return Reply::err(format!("already recording {}", recording.path.display()));
         }
         // ffmpeg opens the output only once it has read the first frame, so
         // a missing directory would otherwise surface at `record-stop`.
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
             && !dir.is_dir()
         {
-            return format!("err no directory {}", dir.display());
+            return Reply::err(format!("no directory {}", dir.display()));
         }
         let size = window.physical_size();
         let spawned = std::process::Command::new("ffmpeg")
@@ -1086,12 +1097,12 @@ impl Host {
             .spawn();
         let mut child = match spawned {
             Ok(child) => child,
-            Err(e) => return format!("err ffmpeg: {e}"),
+            Err(e) => return Reply::err(format!("ffmpeg: {e}")),
         };
         let (Some(mut stdin), Some(pipe)) = (child.stdin.take(), child.stderr.take()) else {
             let _ = child.kill();
             let _ = child.wait();
-            return "err ffmpeg: no stdin or stderr".to_owned();
+            return Reply::err("ffmpeg: no stdin or stderr");
         };
         let stderr = drain_stderr(pipe);
         let (frames, received) = mpsc::sync_channel::<Arc<Vec<u8>>>(60);
@@ -1101,12 +1112,12 @@ impl Host {
             }
             Ok(())
         });
-        let reply = format!(
-            "ok recording {} {}x{}",
+        let reply = Reply::ok_with(format!(
+            "recording {} {}x{}",
             path.display(),
             size.width,
             size.height
-        );
+        ));
         let number = self.recordings.get() + 1;
         self.recordings.set(number);
         *self.recording.borrow_mut() = Some(Recording {
@@ -1148,7 +1159,7 @@ impl Host {
                     eprintln!(
                         "[remote] recording {}: {}",
                         path.display(),
-                        recording.finish()
+                        recording.finish().text()
                     );
                 }
                 return;
@@ -1241,7 +1252,7 @@ impl Recording {
     }
 
     /// Closes the stream and waits for ffmpeg to write the file.
-    fn finish(self) -> String {
+    fn finish(self) -> Reply {
         let Recording {
             path,
             written,
@@ -1266,16 +1277,16 @@ impl Recording {
             (Ok(()), Ok(_)) => None,
         };
         match failure {
-            Some(e) => format!("err ffmpeg: {e}: {}", stderr.trim()),
-            None if resized => format!(
-                "err window resized during recording: {} has the {written} frames before it",
+            Some(e) => Reply::err(format!("ffmpeg: {e}: {}", stderr.trim())),
+            None if resized => Reply::err(format!(
+                "window resized during recording: {} has the {written} frames before it",
                 path.display()
-            ),
-            None => format!(
-                "ok {} {written} frames {:.1}s",
+            )),
+            None => Reply::ok_with(format!(
+                "{} {written} frames {:.1}s",
                 path.display(),
                 written as f64 / f64::from(RECORD_FPS)
-            ),
+            )),
         }
     }
 }
@@ -1289,7 +1300,7 @@ mod tests {
         assert_eq!(too_large(Size::new(8192.0, 1.0), 1.0), None);
         assert_eq!(
             too_large(Size::new(8193.0, 1.0), 1.0).as_deref(),
-            Some("err too large: physical 8193x1 exceeds 8192")
+            Some("too large: physical 8193x1 exceeds 8192")
         );
         assert_eq!(too_large(Size::new(4096.0, 4096.0), 2.0), None);
         assert!(too_large(Size::new(4097.0, 10.0), 2.0).is_some());
@@ -1300,7 +1311,7 @@ mod tests {
         assert_eq!(zoom_too_large(Size::new(1100, 720), 8), None);
         assert_eq!(
             zoom_too_large(Size::new(2200, 1440), 8).as_deref(),
-            Some("err zoom too large: 17600x11520")
+            Some("zoom too large: 17600x11520")
         );
         assert_eq!(zoom_too_large(Size::new(8192, 8192), 1), None);
     }

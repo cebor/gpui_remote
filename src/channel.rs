@@ -8,6 +8,8 @@ use std::time::Duration;
 
 pub(crate) use imp::{Connection, bind, cleanup, connect};
 
+use crate::reply::Reply;
+
 /// The longest command line a host reads; a longer one is refused.
 const MAX_LINE: u64 = 64 * 1024;
 
@@ -21,7 +23,7 @@ const DRAIN_MAX: usize = 4 * 1024 * 1024;
 const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 /// Answers one command line; blocks until the host loop has replied.
-pub(crate) type Answer = Arc<dyn Fn(&str) -> String + Send + Sync>;
+pub(crate) type Answer = Arc<dyn Fn(&str) -> Reply + Send + Sync>;
 
 /// Reads a reply up to `REPLY_MAX` bytes, to the end of the stream.
 fn read_reply(stream: impl Read) -> std::io::Result<String> {
@@ -46,18 +48,19 @@ fn too_long(bytes: &[u8]) -> bool {
 /// The command line in the bytes a connection sent.
 fn request_line(bytes: Vec<u8>) -> Result<String, &'static str> {
     if too_long(&bytes) {
-        return Err("err line too long (max 65536 bytes)");
+        return Err("line too long (max 65536 bytes)");
     }
-    String::from_utf8(bytes).map_err(|_| "err request is not UTF-8")
+    String::from_utf8(bytes).map_err(|_| "request is not UTF-8")
 }
 
 /// Replaces a reply too large to send with an error.
 fn bounded(reply: String) -> String {
     if reply.len() + 2 > REPLY_MAX {
-        return format!(
-            "err reply too large: {} bytes (max {REPLY_MAX})",
+        return Reply::err(format!(
+            "reply too large: {} bytes (max {REPLY_MAX})",
             reply.len()
-        );
+        ))
+        .text();
     }
     reply
 }
@@ -65,10 +68,13 @@ fn bounded(reply: String) -> String {
 /// Answers the request bytes of one connection: the host's answer to a valid
 /// line, otherwise the reason the request was refused.
 fn respond(answer: &Answer, bytes: Vec<u8>) -> String {
-    bounded(match request_line(bytes) {
-        Ok(line) => answer(&line),
-        Err(e) => e.to_owned(),
-    })
+    bounded(
+        match request_line(bytes) {
+            Ok(line) => answer(&line),
+            Err(e) => Reply::err(e),
+        }
+        .text(),
+    )
 }
 
 mod imp {
@@ -233,14 +239,14 @@ mod tests {
         let at_limit = vec![b'a'; MAX_LINE as usize];
         assert_eq!(
             request_line(at_limit),
-            Err("err line too long (max 65536 bytes)")
+            Err("line too long (max 65536 bytes)")
         );
         let mut fits = vec![b'a'; MAX_LINE as usize - 1];
         fits.push(b'\n');
         assert_eq!(request_line(fits).map(|l| l.len()), Ok(MAX_LINE as usize));
         assert_eq!(
             request_line(vec![0xff, b'\n']),
-            Err("err request is not UTF-8")
+            Err("request is not UTF-8")
         );
         assert_eq!(request_line(b"info".to_vec()), Ok("info".to_owned()));
     }
@@ -251,7 +257,7 @@ mod tests {
         let flag = called.clone();
         let answer: Answer = Arc::new(move |line| {
             flag.store(true, Ordering::SeqCst);
-            format!("ok {}", line.trim())
+            Reply::ok_with(line.trim())
         });
         assert_eq!(
             respond(&answer, vec![b'a'; MAX_LINE as usize]),

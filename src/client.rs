@@ -136,8 +136,7 @@ fn send(socket: &Path, line: &str, wait: Duration) -> bool {
     match reply {
         Ok(reply) => {
             say!("{reply}");
-            let first = reply.lines().next().unwrap_or("");
-            first == "ok" || first.starts_with("ok ")
+            crate::reply::succeeded(&reply)
         }
         Err(e) => {
             say!("err {}: {e}", socket.display());
