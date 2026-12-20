@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-20
+
 ### Added
 
 - Initial release: port of iced_remote to GPUI. Headless host on gpui's
@@ -14,3 +16,6 @@ adheres to [Semantic Versioning](https://semver.org/).
   windows, clipboard, appearance), the `gpui-remote` binary (`ctl`, `sheet`,
   `install`, `help`) and the `gpui-design` skill. Built on gpui 0.3 from
   crates.io and published there.
+
+[Unreleased]: https://github.com/cebor/gpui_remote/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/cebor/gpui_remote/releases/tag/v0.1.0
