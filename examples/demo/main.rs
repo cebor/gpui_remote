@@ -332,7 +332,7 @@ fn main() {
                 },
                 |window, cx| cx.new(|cx| Demo::new(window, cx)),
             )
-            .expect("open the demo window");
+            .detach_and_log_err(cx);
             cx.activate(true);
         });
 }

@@ -46,22 +46,15 @@ Every visual check goes through [reference/verify.md](reference/verify.md): a he
 
 Run when the user passes `integrate`, and whenever the target app does not yet support `--headless --control`. Check by searching the whole workspace, member crates included, for `gpui_remote` in every `Cargo.toml` and in source (`Remote::new`); then read README and AGENTS/CLAUDE.md for a documented headless script and use it. To put this skill into the repository, run `gpui-remote install [--agent claude,omp]` (add `--yes` to skip prompts); it copies the skill into the repo's agent skill dirs, removing a marketplace or linked install of the plugin.
 
-1. `Cargo.toml` of the app, and the workspace root:
+1. `Cargo.toml` of the app:
    ```toml
    [dependencies]
-   gpui_remote = { git = "https://github.com/cebor/gpui_remote", optional = true }
+   gpui_remote = { version = "0.1", optional = true }
 
    [features]
    remote = ["dep:gpui_remote"]
    ```
-   Zed's `[patch.crates-io]` does not reach downstream crates: copy these lines from gpui_remote's `Cargo.toml` into the **workspace root** `Cargo.toml` (the app's own, when it is not a workspace member):
-   ```toml
-   [patch.crates-io]
-   async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
-   calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-   khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-   ```
-   Keep the app's `gpui` on the zed revision gpui_remote pins; `cargo tree -i gpui` must show one copy. When a local checkout of gpui_remote exists next to the app's repository, a `path` dependency on it works the same and picks up unreleased changes. The `gpui-remote` binary comes from `cargo install --git https://github.com/cebor/gpui_remote gpui_remote --bin gpui-remote --locked`.
+   Keep the app's `gpui` (crates.io) on the minor version gpui_remote uses (`0.3`); `cargo tree -i gpui` must show one copy. An app still on a git `gpui` must move to the crates.io release first. When a local checkout of gpui_remote exists next to the app's repository, a `path` dependency on it works the same and picks up unreleased changes. The `gpui-remote` binary comes from `cargo install gpui_remote --bin gpui-remote --locked`.
 2. Wrap `main`: move the body of `Application::new().run(|cx| ..)` (or `gpui_platform::application().run(..)`) into `fn init(cx: &mut gpui::App)`, then
    ```rust
    fn main() {

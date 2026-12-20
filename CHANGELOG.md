@@ -12,4 +12,5 @@ adheres to [Semantic Versioning](https://semver.org/).
   Linux platform with the wgpu renderer, the full control protocol (input,
   accessibility-tree inventory and targets, waits, screenshots, recording,
   windows, clipboard, appearance), the `gpui-remote` binary (`ctl`, `sheet`,
-  `install`, `help`) and the `gpui-design` skill.
+  `install`, `help`) and the `gpui-design` skill. Built on gpui 0.3 from
+  crates.io and published there.

@@ -26,11 +26,8 @@ match the node lines in the reply, so an agent acts with `tap #new` or
 
 ## Install
 
-gpui is not on crates.io, so neither is this crate; it is distributed
-through git only.
-
 ```sh
-cargo install --git https://github.com/cebor/gpui_remote gpui_remote --bin gpui-remote --locked
+cargo install gpui_remote --bin gpui-remote --locked
 ```
 
 The `gpui-remote` binary:
@@ -44,23 +41,16 @@ The `gpui-remote` binary:
 
 ```toml
 [dependencies]
-# The same zed revision gpui_remote uses.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c" }
-gpui_remote = { git = "https://github.com/cebor/gpui_remote", optional = true }
+# The gpui minor version gpui_remote uses.
+gpui = "0.3"
+gpui_platform = "0.3"
+gpui_remote = { version = "0.1", optional = true }
 
 [features]
 remote = ["dep:gpui_remote"]
 ```
 
-gpui's own `[patch.crates-io]` does not apply to downstream crates. Copy it
-into the workspace root `Cargo.toml`:
-
-```toml
-[patch.crates-io]
-async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
-calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }
-```
+`cargo tree -i gpui` must show one copy.
 
 ```rust
 fn main() {

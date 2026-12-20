@@ -95,9 +95,11 @@ reply line of every command; extend it when a command or reply changes.
 ## Changes and releases
 
 User-visible changes go into `CHANGELOG.md` under `[Unreleased]`. The release
-checklist is `RELEASING.md`; releases are git tags, nothing goes to
-crates.io. `CONTRIBUTING.md` is the guide for outside contributors. `origin`
-is github.com/cebor/gpui_remote.
+checklist is `RELEASING.md`; a pushed `vX.Y.Z` tag publishes the crate to
+crates.io (`.github/workflows/release.yml`). gpui comes from crates.io
+(`gpui`, `gpui_platform`, `gpui_renderer_wgpu`, one minor version).
+`CONTRIBUTING.md` is the guide for outside contributors. `origin` is
+github.com/cebor/gpui_remote.
 
 ## Commits
 

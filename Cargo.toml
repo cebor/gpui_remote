@@ -3,18 +3,37 @@ name = "gpui_remote"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
+authors = ["Felix Itzenplitz <felix@stkn.org>"]
 license = "MIT OR Apache-2.0"
 description = "Headless remote control for GPUI applications: offscreen rendering, input injection, accessibility-tree inventory and screenshots over a local socket"
 repository = "https://github.com/cebor/gpui_remote"
+homepage = "https://github.com/cebor/gpui_remote"
 readme = "README.md"
 keywords = ["gpui", "gui", "headless", "testing", "automation"]
 categories = ["gui", "development-tools::testing"]
-publish = false
+# The crate ships the library, the binary, the examples, README, CHANGELOG,
+# the licenses and the skill files (the binary embeds them for `install`); the
+# plugin and marketplace manifests, CI, repo tooling and README assets stay in
+# git.
+exclude = [
+    "/plugin/.claude-plugin",
+    "/plugin/package.json",
+    "/.claude-plugin",
+    "/.github",
+    "/.githooks",
+    "/.cargo",
+    "/assets",
+    "/scripts",
+    "/AGENTS.md",
+    "/CONTRIBUTING.md",
+    "/RELEASING.md",
+    "/deny.toml",
+]
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", features = ["test-support"] }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", default-features = false, features = ["wayland", "x11"] }
-gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", features = ["test-support"] }
+gpui = { version = "0.3", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "0.3", default-features = false, features = ["wayland", "x11"] }
+gpui_renderer_wgpu = { version = "0.3", features = ["test-support"] }
 anyhow = "1"
 async-channel = "2"
 futures = { version = "0.3", default-features = false, features = ["std"] }
@@ -49,7 +68,3 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
-[patch.crates-io]
-async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
-calloop = { git = "https://github.com/zed-industries/calloop", rev = "3759371fee14c40066d64777e2a36b6ffcc22590" }
-khronos-egl = { git = "https://github.com/zed-industries/khronos-egl", rev = "42214b36347b108fd9630ca6254b96dde59e04fe" }

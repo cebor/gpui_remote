@@ -38,13 +38,9 @@ confidence-threshold = 0.8
 [bans]
 # The gpui/wgpu tree carries duplicate versions of common crates.
 multiple-versions = "warn"
-# gpui is only distributed through git, and git dependencies carry no
-# version requirement.
-wildcards = "allow"
+wildcards = "deny"
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# gpui and its patched dependencies are only distributed through git.
-allow-org = { github = ["zed-industries", "gfx-rs", "smol-rs"] }

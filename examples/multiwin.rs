@@ -79,7 +79,7 @@ impl Render for Main {
                 button("open", "Open second").on_click(cx.listener(|_, _, _, cx| {
                     let options = options("multiwin second", 320.0, 240.0, cx);
                     cx.open_window(options, |_, cx| cx.new(|_| Second))
-                        .expect("open the second window");
+                        .detach_and_log_err(cx);
                 })),
             )
     }
@@ -100,7 +100,7 @@ fn main() {
         cx.open_window(options("multiwin main", 400.0, 300.0, cx), |window, cx| {
             cx.new(|cx| Main::new(window, cx))
         })
-        .expect("open the main window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

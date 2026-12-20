@@ -19,7 +19,7 @@ use gpui::{
     PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowVisibility, accesskit,
 };
-use gpui_wgpu::WgpuHeadlessRenderer;
+use gpui_renderer_wgpu::WgpuHeadlessRenderer;
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 
 use crate::geometry;

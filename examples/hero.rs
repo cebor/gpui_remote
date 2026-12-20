@@ -221,7 +221,7 @@ fn main() {
             },
             |window, cx| cx.new(|cx| Tasks::new(window, cx)),
         )
-        .expect("open the tasks window");
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

@@ -20,7 +20,7 @@ use gpui::{
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Platform, PlatformDispatcher,
     PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, px,
 };
-use gpui_wgpu::WgpuHeadlessRenderer;
+use gpui_renderer_wgpu::WgpuHeadlessRenderer;
 use smallvec::smallvec;
 
 use crate::args::HostArgs;
